@@ -1,0 +1,122 @@
+{
+  "theme": "dark",
+  "archetype": "Archetype 2 (Performance Pro) / Tactical Industrial SCADA",
+  "domain": "Industrial Monitoring & SCADA",
+  "typography": {
+    "headings": {
+      "family": "Chivo",
+      "weights": ["600", "800", "900"],
+      "strategy": "Industrial, heavy-weight headers to give a physical machine-panel feel. Tight tracking."
+    },
+    "body": {
+      "family": "IBM Plex Sans",
+      "weights": ["400", "500"]
+    },
+    "metrics": {
+      "family": "IBM Plex Mono",
+      "weights": ["600"],
+      "strategy": "Used exclusively for sensor values, timestamps, and tabular data to ensure vertical alignment."
+    },
+    "hierarchy": {
+      "h1": "text-4xl tracking-tighter font-black text-[#E3E8EE]",
+      "h2": "text-2xl tracking-tight font-bold text-[#E3E8EE]",
+      "h3": "text-xl font-bold text-[#E3E8EE]",
+      "value_large": "text-5xl font-mono tracking-tight text-[#E3E8EE]",
+      "label": "text-xs font-mono uppercase tracking-[0.2em] text-[#9BA4B5]"
+    }
+  },
+  "colors": {
+    "backgrounds": {
+      "base": "#0B0D0F",
+      "surface": "#14171A",
+      "panel": "#1E2226",
+      "overlay": "rgba(11, 13, 15, 0.8)"
+    },
+    "text": {
+      "primary": "#E3E8EE",
+      "secondary": "#9BA4B5",
+      "disabled": "#5A6573"
+    },
+    "status": {
+      "normal": "#00E676",
+      "warning": "#FFB300",
+      "critical": "#FF3B30",
+      "offline": "#78909C"
+    },
+    "accent": {
+      "primary": "#00E5FF",
+      "hover": "#84FFFF"
+    },
+    "borders": {
+      "default": "#2C3238",
+      "focus": "#00E5FF",
+      "panel": "#1E2226"
+    }
+  },
+  "spacing_and_layout": {
+    "strategy": "Control Room Grid - High density, strict hierarchy. No generic floating cards.",
+    "dashboard_grid": "grid grid-cols-1 md:grid-cols-12 gap-1 md:gap-4",
+    "panels": "border border-[#2C3238] bg-[#14171A] rounded-none p-4",
+    "mimic_canvas": "relative overflow-hidden w-full h-[70vh] bg-[#0B0D0F] border-2 border-dashed border-[#2C3238] pattern-dots-sm"
+  },
+  "components": {
+    "cards": {
+      "style": "Grid Borders strategy. Expose the skeleton. 1px solid borders (#2C3238). No rounded corners. Flat background.",
+      "padding": "p-4 md:p-6"
+    },
+    "buttons": {
+      "primary": "bg-transparent border border-[#00E5FF] text-[#00E5FF] hover:bg-[#00E5FF]/10 font-mono uppercase tracking-wider rounded-none px-4 py-2 transition-colors",
+      "danger": "bg-[#FF3B30]/10 border border-[#FF3B30] text-[#FF3B30] hover:bg-[#FF3B30]/20 rounded-none px-4 py-2 transition-colors",
+      "ghost": "text-[#9BA4B5] hover:text-[#E3E8EE] hover:bg-[#1E2226] rounded-none transition-colors"
+    },
+    "alarms": {
+      "pulse_animation": "Critical alarms must pulse with a soft red inner shadow or border glow. Not a full background flash.",
+      "list_item": "border-l-4 border-b border-[#2C3238] bg-[#14171A] px-4 py-3 flex justify-between items-center",
+      "status_critical": "border-l-[#FF3B30]",
+      "status_warning": "border-l-[#FFB300]"
+    },
+    "mimic_widgets": {
+      "sensor_tag": "absolute bg-[#1E2226] border border-[#2C3238] shadow-lg font-mono text-xs px-2 py-1 flex items-center gap-2 z-10 cursor-move hover:border-[#00E5FF]",
+      "status_indicator": "w-3 h-3 rounded-full"
+    },
+    "navigation": {
+      "sidebar": "w-64 border-r border-[#2C3238] bg-[#0B0D0F] h-screen flex flex-col",
+      "topbar": "h-14 border-b border-[#2C3238] bg-[#0B0D0F] flex items-center justify-between px-4 sticky top-0 z-50",
+      "nav_item": "flex items-center gap-3 px-4 py-3 text-[#9BA4B5] hover:text-[#E3E8EE] hover:bg-[#14171A] transition-colors border-l-2 border-transparent hover:border-[#00E5FF]"
+    }
+  },
+  "animations": {
+    "alarms": "animate-pulse for critical borders",
+    "hover": "transition-colors duration-200 ease-in-out",
+    "data_update": "For React components receiving real-time data, flash a lighter background color for 300ms on value change to simulate physical LED segment updates."
+  },
+  "icons": {
+    "library": "@phosphor-icons/react",
+    "style": "Duotone or Solid depending on state. Solid for active alarms and active navigation, Duotone for standard navigation and inactive states."
+  },
+  "images": {
+    "backgrounds": {
+      "mimic_default": {
+        "url": "https://images.unsplash.com/photo-1620203853151-496c7228306c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTZ8MHwxfHNlYXJjaHwxfHxpbmR1c3RyaWFsJTIwcGlwZSUyMHBsYW50JTIwYmFja2dyb3VuZHxlbnwwfHx8fDE3ODIxNDQ5NzJ8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Industrial pipe system diagram background for the Mimic Editor canvas."
+      },
+      "login_hero": {
+        "url": "https://images.pexels.com/photos/35792107/pexels-photo-35792107.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+        "description": "Dark industrial machinery overhead view for login screen, to be overlayed with rgba(11, 13, 15, 0.8) for text readability."
+      }
+    }
+  },
+  "testing": {
+    "attributes": "All interactive elements, forms, and key metric displays MUST use data-testid attributes (e.g., data-testid=\"login-button\", data-testid=\"alarm-ack-btn\", data-testid=\"mimic-canvas\")"
+  },
+  "instructions_to_main_agent": [
+    "Force dark mode via Tailwind configuration (darkMode: 'class') and ensure 'dark' class is on the html/body element.",
+    "Do NOT use standard rounded corners. Everything must be rounded-none to match the industrial SCADA control room aesthetic.",
+    "For the Mimic Diagram Editor, use standard HTML/Tailwind for the canvas and absolute positioning for dragged widgets.",
+    "Avoid purple gradients entirely.",
+    "Use Recharts for sparklines and historical trends. The charts should use #00E5FF for the main line and a fading gradient for the area.",
+    "Install Google Fonts (Chivo, IBM Plex Sans, IBM Plex Mono) via index.css.",
+    "Make sure the topbar is sticky and the layout accommodates a permanent left sidebar for navigation.",
+    "Install and use @phosphor-icons/react."
+  ]
+}
