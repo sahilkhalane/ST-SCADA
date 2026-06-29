@@ -1,0 +1,101 @@
+import React, { useEffect, useState } from "react";
+import { api, formatApiError } from "../lib/api";
+import { Modal, Field, inputCls, PrimaryBtn, GhostBtn, DangerBtn, DataTable } from "../components/DataTable";
+import { toast } from "sonner";
+
+const empty = { site_id: "", name: "", device_type: "PLC", protocol: "Modbus", address: "", status: "online", external_id: "" };
+
+export default function Devices() {
+  const [rows, setRows] = useState([]);
+  const [sites, setSites] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(empty);
+  const [editId, setEditId] = useState(null);
+
+  const load = () => api.get("/devices").then(({ data }) => setRows(data));
+  useEffect(() => {
+    load();
+    api.get("/sites").then(({ data }) => setSites(data));
+  }, []);
+
+  const save = async (e) => {
+    e.preventDefault();
+    try {
+      if (editId) await api.put(`/devices/${editId}`, form);
+      else await api.post("/devices", form);
+      toast.success("Saved");
+      setOpen(false); setForm(empty); setEditId(null); load();
+    } catch (e) { toast.error(formatApiError(e)); }
+  };
+
+  const remove = async (id) => {
+    if (!confirm("Delete device and its tags?")) return;
+    await api.delete(`/devices/${id}`); load(); toast.success("Deleted");
+  };
+
+  const siteName = (id) => sites.find(s => s.id === id)?.name || "—";
+
+  return (
+    <div className="space-y-6">
+      <div className="flex justify-between items-end">
+        <div>
+          <div className="scada-label">FIELD HARDWARE</div>
+          <h1 className="font-heading font-black text-4xl tracking-tighter">Devices</h1>
+        </div>
+        <PrimaryBtn data-testid="add-device-btn" onClick={() => { setForm({ ...empty, site_id: sites[0]?.id || "" }); setEditId(null); setOpen(true); }}>+ Add Device</PrimaryBtn>
+      </div>
+
+      <DataTable
+        testId="devices-table"
+        columns={[
+          { key: "name", label: "NAME" },
+          { key: "site_id", label: "SITE", render: r => siteName(r.site_id) },
+          { key: "device_type", label: "TYPE" },
+          { key: "protocol", label: "PROTOCOL" },
+          { key: "address", label: "ADDRESS" },
+          { key: "external_id", label: "DEV.ID (GW)", render: r => <span className="font-mono-metric text-[#00E5FF]">{r.external_id || "—"}</span> },
+          { key: "status", label: "STATUS", render: r => (
+            <span className="font-mono-metric uppercase text-[10px]" style={{ color: r.status === "online" ? "#00E676" : r.status === "warning" ? "#FFB300" : "#78909C" }}>{r.status}</span>
+          ) },
+        ]}
+        rows={rows}
+        actions={(r) => (
+          <>
+            <GhostBtn data-testid={`edit-device-${r.id}`} onClick={() => { setForm(r); setEditId(r.id); setOpen(true); }}>Edit</GhostBtn>
+            <DangerBtn data-testid={`del-device-${r.id}`} onClick={() => remove(r.id)}>Del</DangerBtn>
+          </>
+        )}
+      />
+
+      <Modal open={open} onClose={() => setOpen(false)} title={editId ? "Edit Device" : "Add Device"} testId="device-modal">
+        <form onSubmit={save}>
+          <Field label="Site">
+            <select required value={form.site_id} onChange={(e) => setForm({ ...form, site_id: e.target.value })} className={inputCls()} data-testid="device-site">
+              <option value="">— select —</option>
+              {sites.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Name"><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls()} data-testid="device-name" /></Field>
+          <Field label="Type">
+            <select value={form.device_type} onChange={(e) => setForm({ ...form, device_type: e.target.value })} className={inputCls()}>
+              <option>PLC</option><option>Gateway</option><option>RTU</option><option>HMI</option>
+            </select>
+          </Field>
+          <Field label="Protocol">
+            <select value={form.protocol} onChange={(e) => setForm({ ...form, protocol: e.target.value })} className={inputCls()}>
+              <option>Modbus</option><option>MQTT</option><option>OPC-UA</option><option>HTTP</option>
+            </select>
+          </Field>
+          <Field label="Address"><input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className={inputCls()} /></Field>
+          <Field label="Gateway DeviceID (external)"><input value={form.external_id || ""} onChange={(e) => setForm({ ...form, external_id: e.target.value })} placeholder="e.g. 1" className={inputCls()} data-testid="device-external-id" /></Field>
+          <Field label="Status">
+            <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className={inputCls()}>
+              <option value="online">online</option><option value="warning">warning</option><option value="offline">offline</option>
+            </select>
+          </Field>
+          <div className="flex justify-end gap-2 mt-4"><PrimaryBtn type="submit" data-testid="save-device">Save</PrimaryBtn></div>
+        </form>
+      </Modal>
+    </div>
+  );
+}

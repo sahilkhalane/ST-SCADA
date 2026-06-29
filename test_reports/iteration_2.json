@@ -1,0 +1,24 @@
+{
+  "summary": "Backend smoke test for new /api/ingest realtime ingestion + /api/settings simulator toggle + /api/ingest/info admin endpoint. All requested scenarios pass including scale/offset engineering conversion and RBAC.",
+  "tested_scope": ["backend", "auth", "integration"],
+  "passed": [
+    "POST /api/ingest with valid X-API-Key + {DeviceID:'1',P1:'100',P2:'200'} -> 200, accepted=2, tags updated (Boiler Temp/Pressure)",
+    "POST /api/ingest with wrong X-API-Key -> 401 {detail:'Invalid API key'}",
+    "POST /api/ingest with unknown DeviceID='999' -> 200, errors=[device not registered]",
+    "POST /api/ingest with unknown param P99 alongside valid P1 -> 200, P1 accepted, P99 reported in errors as 'no tag mapped'",
+    "Batch payload {readings:[...]} -> processes multiple records (accepted=2)",
+    "Scale/offset: P1 tag updated to scale=10 offset=5; ingest raw=10 -> current_value=105.0 (verified via GET /api/tags/{id})",
+    "Simulator toggle: PUT /api/settings simulator_enabled=false -> tag value unchanged after 4s sleep; re-enabled successfully",
+    "GET /api/ingest/info as admin -> 200, returns endpoint, api_key, devices [external_id:'1','2']",
+    "Client (client@scada.io) PUT /api/settings -> 403 'Admin only'",
+    "Client GET /api/ingest/info -> 403 'Admin only'",
+    "Regression: GET /api/dashboard/summary -> 200 with tag/device/alarm counts",
+    "Regression: GET /api/alarms -> 200 returns alarm list"
+  ],
+  "failed": [],
+  "action_items": [],
+  "success_rate": {"backend": "100%", "frontend": "n/a (skipped per request)"},
+  "retest_needed": false,
+  "full_testing_deferred": true,
+  "notes": "PUT /api/tags/{id} requires full TagIn payload (not partial PATCH). Tag was restored to scale=1/offset=0 and simulator re-enabled after tests. Login returns {token, user} — token field used for Authorization Bearer."
+}

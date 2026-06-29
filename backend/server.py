@@ -1,89 +1,811 @@
-from fastapi import FastAPI, APIRouter
 from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
 from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
-
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+import os
+import uuid
+import math
+import random
+import asyncio
+import logging
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional, Literal, Dict, Any
 
-# Create the main app without a prefix
-app = FastAPI()
+import bcrypt
+import jwt
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, Query
+from fastapi.security import HTTPBearer
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel, Field, EmailStr
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+
+# =================== ENV / DB ===================
+MONGO_URL = os.environ['MONGO_URL']
+DB_NAME = os.environ['DB_NAME']
+JWT_SECRET = os.environ['JWT_SECRET']
+JWT_ALG = "HS256"
+ACCESS_TTL_MIN = 60 * 24  # 24h for SCADA operator convenience
+
+mongo_client = AsyncIOMotorClient(MONGO_URL)
+db = mongo_client[DB_NAME]
+
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s')
+log = logging.getLogger("scada")
+
+app = FastAPI(title="SCADA Backend")
+api = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+# =================== UTILS ===================
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
+def hash_password(pw: str) -> str:
+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(pw: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(pw.encode(), hashed.encode())
+    except Exception:
+        return False
+
+
+def create_access_token(user_id: str, email: str, role: str) -> str:
+    payload = {
+        "sub": user_id,
+        "email": email,
+        "role": role,
+        "exp": now_utc() + timedelta(minutes=ACCESS_TTL_MIN),
+        "type": "access",
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALG)
+
+
+bearer = HTTPBearer(auto_error=False)
+
+
+async def get_current_user(request: Request) -> dict:
+    token = request.cookies.get("access_token")
+    if not token:
+        auth = request.headers.get("Authorization", "")
+        if auth.startswith("Bearer "):
+            token = auth[7:]
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALG])
+        if payload.get("type") != "access":
+            raise HTTPException(status_code=401, detail="Invalid token type")
+        user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+        if not user:
+            raise HTTPException(status_code=401, detail="User not found")
+        return user
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+
+async def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    return user
+
+
+# =================== MODELS ===================
+class RegisterIn(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
+    role: Literal["admin", "client"] = "client"
+    site_id: Optional[str] = None
+
+
+class LoginIn(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class SiteIn(BaseModel):
+    name: str
+    customer: str
+    location: Optional[str] = ""
+    description: Optional[str] = ""
+
+
+class DeviceIn(BaseModel):
+    site_id: str
+    name: str
+    device_type: str = "PLC"   # PLC, Gateway, RTU, etc.
+    protocol: str = "Modbus"   # Modbus, MQTT, OPC-UA
+    address: Optional[str] = ""
+    status: Literal["online", "offline", "warning"] = "online"
+    external_id: Optional[str] = ""   # DeviceID sent by the gateway
+
+
+class TagIn(BaseModel):
+    device_id: str
+    site_id: str
+    name: str
+    unit: str = ""
+    tag_type: Literal["analog", "digital"] = "analog"
+    min_value: float = 0.0
+    max_value: float = 100.0
+    sim_pattern: Literal["sine", "random", "walk", "bool"] = "sine"
+    warning_low: Optional[float] = None
+    warning_high: Optional[float] = None
+    critical_low: Optional[float] = None
+    critical_high: Optional[float] = None
+    param_name: Optional[str] = ""   # Gateway JSON key (e.g., "P1", "P2")
+    scale: float = 1.0               # raw_value * scale + offset → engineering value
+    offset: float = 0.0
+
+
+class SettingsIn(BaseModel):
+    simulator_enabled: Optional[bool] = None
+
+
+class MimicIn(BaseModel):
+    site_id: str
+    name: str
+    background_url: Optional[str] = ""
+    widgets: List[Dict[str, Any]] = []   # [{id, tag_id, x, y, kind, label, color}]
+
+
+class AlarmAck(BaseModel):
+    note: Optional[str] = ""
+
+
+# =================== STARTUP ===================
+@app.on_event("startup")
+async def startup():
+    # Indexes
+    await db.users.create_index("email", unique=True)
+    await db.users.create_index("id", unique=True)
+    await db.sites.create_index("id", unique=True)
+    await db.devices.create_index("id", unique=True)
+    await db.tags.create_index("id", unique=True)
+    await db.readings.create_index([("tag_id", 1), ("ts", -1)])
+    await db.alarms.create_index([("ts", -1)])
+    await db.mimics.create_index("id", unique=True)
+
+    # Seed admin
+    admin_email = os.environ.get("ADMIN_EMAIL", "admin@scada.io")
+    admin_pw = os.environ.get("ADMIN_PASSWORD", "admin123")
+    existing = await db.users.find_one({"email": admin_email})
+    if not existing:
+        await db.users.insert_one({
+            "id": str(uuid.uuid4()),
+            "email": admin_email,
+            "name": "System Admin",
+            "role": "admin",
+            "site_id": None,
+            "password_hash": hash_password(admin_pw),
+            "created_at": now_utc().isoformat(),
+        })
+        log.info(f"Seeded admin: {admin_email}")
+    else:
+        # Refresh password from env if changed
+        if not verify_password(admin_pw, existing["password_hash"]):
+            await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_pw)}})
+
+    # Seed demo data if none
+    if await db.sites.count_documents({}) == 0:
+        await seed_demo_data()
+
+    # Seed settings doc
+    if not await db.settings.find_one({"id": "global"}):
+        await db.settings.insert_one({"id": "global", "simulator_enabled": True})
+
+    # Start simulator
+    asyncio.create_task(simulator_loop())
+    log.info("SCADA backend ready")
+
+
+async def get_settings() -> dict:
+    s = await db.settings.find_one({"id": "global"}, {"_id": 0})
+    return s or {"id": "global", "simulator_enabled": True}
+
+
+async def seed_demo_data():
+    site_id = str(uuid.uuid4())
+    await db.sites.insert_one({
+        "id": site_id, "name": "Demo Plant A", "customer": "Acme Industries",
+        "location": "Detroit, MI", "description": "Demo manufacturing plant for showcase.",
+        "created_at": now_utc().isoformat(),
+    })
+    # Create demo client user bound to this site
+    await db.users.insert_one({
+        "id": str(uuid.uuid4()),
+        "email": "client@scada.io",
+        "name": "Plant Operator",
+        "role": "client",
+        "site_id": site_id,
+        "password_hash": hash_password("client123"),
+        "created_at": now_utc().isoformat(),
+    })
+    # Devices
+    plc_id = str(uuid.uuid4())
+    gw_id = str(uuid.uuid4())
+    await db.devices.insert_many([
+        {"id": plc_id, "site_id": site_id, "name": "PLC-01", "device_type": "PLC",
+         "protocol": "Modbus", "address": "192.168.1.10", "status": "online",
+         "external_id": "1",
+         "created_at": now_utc().isoformat()},
+        {"id": gw_id, "site_id": site_id, "name": "Gateway-01", "device_type": "Gateway",
+         "protocol": "MQTT", "address": "192.168.1.20", "status": "online",
+         "external_id": "2",
+         "created_at": now_utc().isoformat()},
+    ])
+    # Tags
+    tags = [
+        ("Boiler Temperature", "°C", "analog", 0, 200, "sine", 40, 160, 20, 180),
+        ("Boiler Pressure", "bar", "analog", 0, 10, "walk", 1, 8, 0.5, 9),
+        ("Flow Rate Line A", "L/min", "analog", 0, 500, "sine", 100, 450, 50, 480),
+        ("Tank Level", "%", "analog", 0, 100, "walk", 20, 90, 10, 95),
+        ("Motor RPM", "rpm", "analog", 0, 3000, "sine", 500, 2700, 200, 2900),
+        ("Vibration", "mm/s", "analog", 0, 20, "random", 2, 14, 1, 18),
+        ("Coolant Flow", "L/min", "analog", 0, 300, "sine", 60, 260, 30, 280),
+        ("Power Consumption", "kW", "analog", 0, 500, "walk", 50, 400, 20, 450),
+        ("Emergency Stop", "", "digital", 0, 1, "bool", None, None, None, None),
+        ("Pump Running", "", "digital", 0, 1, "bool", None, None, None, None),
+    ]
+    docs = []
+    for i, (name, unit, t, lo, hi, pat, wl, wh, cl, ch) in enumerate(tags):
+        docs.append({
+            "id": str(uuid.uuid4()),
+            "device_id": plc_id if i < 7 else gw_id,
+            "site_id": site_id,
+            "name": name, "unit": unit, "tag_type": t,
+            "min_value": lo, "max_value": hi, "sim_pattern": pat,
+            "warning_low": wl, "warning_high": wh,
+            "critical_low": cl, "critical_high": ch,
+            "param_name": f"P{i+1}",
+            "scale": 1.0, "offset": 0.0,
+            "current_value": (lo + hi) / 2 if t == "analog" else 0,
+            "current_status": "normal",
+            "created_at": now_utc().isoformat(),
+        })
+    await db.tags.insert_many(docs)
+    log.info(f"Seeded demo site {site_id} with {len(docs)} tags")
+
+
+# =================== SIMULATOR ===================
+_sim_t = 0
+
+
+async def simulator_loop():
+    global _sim_t
+    while True:
+        try:
+            settings = await get_settings()
+            if not settings.get("simulator_enabled", True):
+                await asyncio.sleep(2)
+                continue
+            _sim_t += 1
+            tags = await db.tags.find({}, {"_id": 0}).to_list(2000)
+            ts = now_utc()
+            readings = []
+            alarms_to_add = []
+            for tag in tags:
+                lo, hi = tag["min_value"], tag["max_value"]
+                pat = tag["sim_pattern"]
+                tt = tag["tag_type"]
+                if tt == "digital" or pat == "bool":
+                    # 95% on
+                    val = 1.0 if random.random() < 0.95 else 0.0
+                elif pat == "sine":
+                    span = hi - lo
+                    val = lo + span * (0.5 + 0.45 * math.sin(_sim_t / 12.0 + hash(tag["id"]) % 7))
+                    val += random.uniform(-span * 0.02, span * 0.02)
+                elif pat == "walk":
+                    prev = tag.get("current_value", (lo + hi) / 2)
+                    step = (hi - lo) * 0.02
+                    val = max(lo, min(hi, prev + random.uniform(-step, step)))
+                else:  # random
+                    val = random.uniform(lo, hi)
+
+                # Status
+                status = "normal"
+                if tt == "analog":
+                    cl, ch = tag.get("critical_low"), tag.get("critical_high")
+                    wl, wh = tag.get("warning_low"), tag.get("warning_high")
+                    if (cl is not None and val < cl) or (ch is not None and val > ch):
+                        status = "critical"
+                    elif (wl is not None and val < wl) or (wh is not None and val > wh):
+                        status = "warning"
+
+                val = round(val, 2)
+                await db.tags.update_one({"id": tag["id"]}, {"$set": {
+                    "current_value": val, "current_status": status, "last_update": ts.isoformat()
+                }})
+                readings.append({
+                    "tag_id": tag["id"], "site_id": tag["site_id"],
+                    "value": val, "status": status, "ts": ts.isoformat()
+                })
+
+                # Generate alarm on critical / warning (rate-limited: only if no active alarm in last 30s for same tag)
+                if status in ("warning", "critical"):
+                    recent = await db.alarms.find_one({
+                        "tag_id": tag["id"], "active": True
+                    })
+                    if not recent:
+                        alarms_to_add.append({
+                            "id": str(uuid.uuid4()),
+                            "tag_id": tag["id"],
+                            "tag_name": tag["name"],
+                            "site_id": tag["site_id"],
+                            "severity": status,
+                            "value": val,
+                            "unit": tag.get("unit", ""),
+                            "message": f"{tag['name']} = {val}{tag.get('unit','')} ({status.upper()})",
+                            "ts": ts.isoformat(),
+                            "active": True,
+                            "acknowledged": False,
+                            "ack_by": None,
+                            "ack_at": None,
+                        })
+                else:
+                    # Auto-clear active alarms for this tag if value returned to normal
+                    await db.alarms.update_many(
+                        {"tag_id": tag["id"], "active": True},
+                        {"$set": {"active": False, "cleared_at": ts.isoformat()}}
+                    )
+
+            if readings:
+                await db.readings.insert_many(readings)
+            if alarms_to_add:
+                await db.alarms.insert_many(alarms_to_add)
+
+            # Prune readings older than 24h to keep DB light
+            cutoff = (now_utc() - timedelta(hours=24)).isoformat()
+            await db.readings.delete_many({"ts": {"$lt": cutoff}})
+        except Exception as e:
+            log.exception(f"simulator error: {e}")
+        await asyncio.sleep(2)
+
+
+# =================== AUTH ROUTES ===================
+@api.post("/auth/login")
+async def login(body: LoginIn, response: Response):
+    email = body.email.lower().strip()
+    user = await db.users.find_one({"email": email})
+    if not user or not verify_password(body.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = create_access_token(user["id"], user["email"], user["role"])
+    response.set_cookie("access_token", token, httponly=True, secure=False, samesite="lax",
+                       max_age=ACCESS_TTL_MIN * 60, path="/")
+    return {
+        "token": token,
+        "user": {k: v for k, v in user.items() if k not in ("_id", "password_hash")}
+    }
+
+
+@api.post("/auth/register")
+async def register(body: RegisterIn, user: dict = Depends(get_current_user)):
+    # Only admin can register new users
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin only")
+    email = body.email.lower().strip()
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(status_code=400, detail="Email already exists")
+    new_user = {
+        "id": str(uuid.uuid4()),
+        "email": email,
+        "name": body.name,
+        "role": body.role,
+        "site_id": body.site_id,
+        "password_hash": hash_password(body.password),
+        "created_at": now_utc().isoformat(),
+    }
+    await db.users.insert_one(new_user)
+    return {k: v for k, v in new_user.items() if k not in ("_id", "password_hash")}
+
+
+@api.get("/auth/me")
+async def me(user: dict = Depends(get_current_user)):
+    return user
+
+
+@api.post("/auth/logout")
+async def logout(response: Response):
+    response.delete_cookie("access_token", path="/")
+    return {"ok": True}
+
+
+@api.get("/users")
+async def list_users(user: dict = Depends(require_admin)):
+    users = await db.users.find({}, {"_id": 0, "password_hash": 0}).to_list(1000)
+    return users
+
+
+@api.delete("/users/{user_id}")
+async def delete_user(user_id: str, user: dict = Depends(require_admin)):
+    if user_id == user["id"]:
+        raise HTTPException(status_code=400, detail="Cannot delete self")
+    await db.users.delete_one({"id": user_id})
+    return {"ok": True}
+
+
+# =================== SITES ===================
+@api.get("/sites")
+async def list_sites(user: dict = Depends(get_current_user)):
+    if user["role"] == "admin":
+        sites = await db.sites.find({}, {"_id": 0}).to_list(500)
+    else:
+        sites = await db.sites.find({"id": user.get("site_id")}, {"_id": 0}).to_list(10)
+    return sites
+
+
+@api.post("/sites")
+async def create_site(body: SiteIn, user: dict = Depends(require_admin)):
+    doc = body.model_dump()
+    doc["id"] = str(uuid.uuid4())
+    doc["created_at"] = now_utc().isoformat()
+    await db.sites.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/sites/{site_id}")
+async def update_site(site_id: str, body: SiteIn, user: dict = Depends(require_admin)):
+    await db.sites.update_one({"id": site_id}, {"$set": body.model_dump()})
+    site = await db.sites.find_one({"id": site_id}, {"_id": 0})
+    return site
+
+
+@api.delete("/sites/{site_id}")
+async def delete_site(site_id: str, user: dict = Depends(require_admin)):
+    await db.sites.delete_one({"id": site_id})
+    await db.devices.delete_many({"site_id": site_id})
+    await db.tags.delete_many({"site_id": site_id})
+    await db.mimics.delete_many({"site_id": site_id})
+    return {"ok": True}
+
+
+# =================== DEVICES ===================
+@api.get("/devices")
+async def list_devices(site_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    q = {}
+    if user["role"] != "admin":
+        q["site_id"] = user.get("site_id")
+    elif site_id:
+        q["site_id"] = site_id
+    return await db.devices.find(q, {"_id": 0}).to_list(1000)
+
+
+@api.post("/devices")
+async def create_device(body: DeviceIn, user: dict = Depends(require_admin)):
+    doc = body.model_dump()
+    doc["id"] = str(uuid.uuid4())
+    doc["created_at"] = now_utc().isoformat()
+    await db.devices.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/devices/{device_id}")
+async def update_device(device_id: str, body: DeviceIn, user: dict = Depends(require_admin)):
+    await db.devices.update_one({"id": device_id}, {"$set": body.model_dump()})
+    return await db.devices.find_one({"id": device_id}, {"_id": 0})
+
+
+@api.delete("/devices/{device_id}")
+async def delete_device(device_id: str, user: dict = Depends(require_admin)):
+    await db.devices.delete_one({"id": device_id})
+    await db.tags.delete_many({"device_id": device_id})
+    return {"ok": True}
+
+
+# =================== TAGS ===================
+@api.get("/tags")
+async def list_tags(site_id: Optional[str] = None, device_id: Optional[str] = None,
+                    user: dict = Depends(get_current_user)):
+    q = {}
+    if user["role"] != "admin":
+        q["site_id"] = user.get("site_id")
+    elif site_id:
+        q["site_id"] = site_id
+    if device_id:
+        q["device_id"] = device_id
+    return await db.tags.find(q, {"_id": 0}).to_list(2000)
+
+
+@api.get("/tags/{tag_id}")
+async def get_tag(tag_id: str, user: dict = Depends(get_current_user)):
+    tag = await db.tags.find_one({"id": tag_id}, {"_id": 0})
+    if not tag:
+        raise HTTPException(404, "Not found")
+    if user["role"] != "admin" and tag.get("site_id") != user.get("site_id"):
+        raise HTTPException(403, "Forbidden")
+    return tag
+
+
+@api.post("/tags")
+async def create_tag(body: TagIn, user: dict = Depends(require_admin)):
+    doc = body.model_dump()
+    doc["id"] = str(uuid.uuid4())
+    doc["current_value"] = (doc["min_value"] + doc["max_value"]) / 2
+    doc["current_status"] = "normal"
+    doc["created_at"] = now_utc().isoformat()
+    await db.tags.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/tags/{tag_id}")
+async def update_tag(tag_id: str, body: TagIn, user: dict = Depends(require_admin)):
+    await db.tags.update_one({"id": tag_id}, {"$set": body.model_dump()})
+    return await db.tags.find_one({"id": tag_id}, {"_id": 0})
+
+
+@api.delete("/tags/{tag_id}")
+async def delete_tag(tag_id: str, user: dict = Depends(require_admin)):
+    await db.tags.delete_one({"id": tag_id})
+    await db.readings.delete_many({"tag_id": tag_id})
+    return {"ok": True}
+
+
+@api.get("/tags/{tag_id}/history")
+async def tag_history(tag_id: str, minutes: int = 30, user: dict = Depends(get_current_user)):
+    tag = await db.tags.find_one({"id": tag_id}, {"_id": 0})
+    if not tag:
+        raise HTTPException(404, "Not found")
+    if user["role"] != "admin" and tag.get("site_id") != user.get("site_id"):
+        raise HTTPException(403, "Forbidden")
+    cutoff = (now_utc() - timedelta(minutes=minutes)).isoformat()
+    readings = await db.readings.find(
+        {"tag_id": tag_id, "ts": {"$gte": cutoff}}, {"_id": 0}
+    ).sort("ts", 1).to_list(5000)
+    return {"tag": tag, "readings": readings}
+
+
+# =================== ALARMS ===================
+@api.get("/alarms")
+async def list_alarms(active_only: bool = False, limit: int = 200,
+                      user: dict = Depends(get_current_user)):
+    q = {}
+    if active_only:
+        q["active"] = True
+    if user["role"] != "admin":
+        q["site_id"] = user.get("site_id")
+    return await db.alarms.find(q, {"_id": 0}).sort("ts", -1).to_list(limit)
+
+
+@api.post("/alarms/{alarm_id}/ack")
+async def ack_alarm(alarm_id: str, body: AlarmAck, user: dict = Depends(get_current_user)):
+    res = await db.alarms.update_one({"id": alarm_id}, {"$set": {
+        "acknowledged": True, "ack_by": user["email"],
+        "ack_at": now_utc().isoformat(), "ack_note": body.note or ""
+    }})
+    if res.matched_count == 0:
+        raise HTTPException(404, "Not found")
+    return await db.alarms.find_one({"id": alarm_id}, {"_id": 0})
+
+
+# =================== MIMICS ===================
+@api.get("/mimics")
+async def list_mimics(site_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    q = {}
+    if user["role"] != "admin":
+        q["site_id"] = user.get("site_id")
+    elif site_id:
+        q["site_id"] = site_id
+    return await db.mimics.find(q, {"_id": 0}).to_list(200)
+
+
+@api.get("/mimics/{mimic_id}")
+async def get_mimic(mimic_id: str, user: dict = Depends(get_current_user)):
+    m = await db.mimics.find_one({"id": mimic_id}, {"_id": 0})
+    if not m:
+        raise HTTPException(404, "Not found")
+    if user["role"] != "admin" and m.get("site_id") != user.get("site_id"):
+        raise HTTPException(403, "Forbidden")
+    return m
+
+
+@api.post("/mimics")
+async def create_mimic(body: MimicIn, user: dict = Depends(require_admin)):
+    doc = body.model_dump()
+    doc["id"] = str(uuid.uuid4())
+    doc["created_at"] = now_utc().isoformat()
+    doc["updated_at"] = doc["created_at"]
+    await db.mimics.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.put("/mimics/{mimic_id}")
+async def update_mimic(mimic_id: str, body: MimicIn, user: dict = Depends(require_admin)):
+    update = body.model_dump()
+    update["updated_at"] = now_utc().isoformat()
+    await db.mimics.update_one({"id": mimic_id}, {"$set": update})
+    return await db.mimics.find_one({"id": mimic_id}, {"_id": 0})
+
+
+@api.delete("/mimics/{mimic_id}")
+async def delete_mimic(mimic_id: str, user: dict = Depends(require_admin)):
+    await db.mimics.delete_one({"id": mimic_id})
+    return {"ok": True}
+
+
+# =================== DASHBOARD ===================
+@api.get("/dashboard/summary")
+async def dashboard_summary(site_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    q = {}
+    if user["role"] != "admin":
+        q["site_id"] = user.get("site_id")
+    elif site_id:
+        q["site_id"] = site_id
+    tags = await db.tags.find(q, {"_id": 0}).to_list(2000)
+    devices = await db.devices.find(q, {"_id": 0}).to_list(500)
+    active_alarms = await db.alarms.count_documents({**q, "active": True})
+    critical = await db.alarms.count_documents({**q, "active": True, "severity": "critical"})
+    warning = await db.alarms.count_documents({**q, "active": True, "severity": "warning"})
+    return {
+        "tag_count": len(tags),
+        "device_count": len(devices),
+        "devices_online": sum(1 for d in devices if d.get("status") == "online"),
+        "active_alarms": active_alarms,
+        "critical_alarms": critical,
+        "warning_alarms": warning,
+        "normal_tags": sum(1 for t in tags if t.get("current_status") == "normal"),
+        "warning_tags": sum(1 for t in tags if t.get("current_status") == "warning"),
+        "critical_tags": sum(1 for t in tags if t.get("current_status") == "critical"),
+    }
+
+
+@api.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"service": "SCADA Backend", "status": "running"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+# =================== INGEST (GATEWAY) ===================
+async def _evaluate_status(tag: dict, eng_val: float) -> str:
+    if tag.get("tag_type") == "digital":
+        return "normal"
+    cl, ch = tag.get("critical_low"), tag.get("critical_high")
+    wl, wh = tag.get("warning_low"), tag.get("warning_high")
+    if (cl is not None and eng_val < cl) or (ch is not None and eng_val > ch):
+        return "critical"
+    if (wl is not None and eng_val < wl) or (wh is not None and eng_val > wh):
+        return "warning"
+    return "normal"
 
-# Include the router in the main app
-app.include_router(api_router)
 
+async def _apply_reading(tag: dict, raw_value: float, ts: datetime) -> dict:
+    scale = float(tag.get("scale") or 1.0)
+    offset = float(tag.get("offset") or 0.0)
+    eng_val = round(raw_value * scale + offset, 4)
+    status = await _evaluate_status(tag, eng_val)
+    await db.tags.update_one({"id": tag["id"]}, {"$set": {
+        "current_value": eng_val, "current_status": status, "last_update": ts.isoformat()
+    }})
+    await db.readings.insert_one({
+        "tag_id": tag["id"], "site_id": tag["site_id"],
+        "value": eng_val, "status": status, "ts": ts.isoformat()
+    })
+    if status in ("warning", "critical"):
+        recent = await db.alarms.find_one({"tag_id": tag["id"], "active": True})
+        if not recent:
+            await db.alarms.insert_one({
+                "id": str(uuid.uuid4()),
+                "tag_id": tag["id"], "tag_name": tag["name"], "site_id": tag["site_id"],
+                "severity": status, "value": eng_val, "unit": tag.get("unit", ""),
+                "message": f"{tag['name']} = {eng_val}{tag.get('unit','')} ({status.upper()})",
+                "ts": ts.isoformat(), "active": True, "acknowledged": False,
+                "ack_by": None, "ack_at": None,
+            })
+    else:
+        await db.alarms.update_many(
+            {"tag_id": tag["id"], "active": True},
+            {"$set": {"active": False, "cleared_at": ts.isoformat()}}
+        )
+    return {"tag_id": tag["id"], "value": eng_val, "status": status}
+
+
+@api.post("/ingest")
+async def ingest(payload: Dict[str, Any], request: Request):
+    """Gateway ingestion endpoint.
+    Auth: X-API-Key header must match INGEST_API_KEY env var.
+    Payload examples:
+      Single: {"DeviceID":"1","P1":"1305","P2":"2004",...}
+      Batch:  {"readings":[{"DeviceID":"1","P1":"1305",...}, ...]}
+    Optional "timestamp" ISO string per record.
+    """
+    api_key = request.headers.get("X-API-Key", "")
+    expected = os.environ.get("INGEST_API_KEY", "")
+    if not expected or api_key != expected:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+
+    records = payload.get("readings") if isinstance(payload.get("readings"), list) else [payload]
+    results = []
+    errors = []
+    for rec in records:
+        device_ext = str(rec.get("DeviceID") or rec.get("deviceId") or rec.get("device_id") or "").strip()
+        if not device_ext:
+            errors.append({"record": rec, "error": "missing DeviceID"})
+            continue
+        device = await db.devices.find_one({"external_id": device_ext}, {"_id": 0})
+        if not device:
+            errors.append({"DeviceID": device_ext, "error": "device not registered"})
+            continue
+        # mark device online
+        await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "online"}})
+
+        ts_str = rec.get("timestamp")
+        try:
+            ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00")) if ts_str else now_utc()
+        except Exception:
+            ts = now_utc()
+
+        # Pre-fetch all tags for this device once
+        tags = await db.tags.find({"device_id": device["id"]}, {"_id": 0}).to_list(500)
+        by_param = {t.get("param_name"): t for t in tags if t.get("param_name")}
+
+        for key, raw in rec.items():
+            if key in ("DeviceID", "deviceId", "device_id", "timestamp"):
+                continue
+            tag = by_param.get(key)
+            if not tag:
+                errors.append({"DeviceID": device_ext, "param": key, "error": "no tag mapped"})
+                continue
+            try:
+                raw_val = float(raw)
+            except (TypeError, ValueError):
+                errors.append({"param": key, "error": f"non-numeric: {raw}"})
+                continue
+            r = await _apply_reading(tag, raw_val, ts)
+            results.append(r)
+
+    return {"accepted": len(results), "errors": errors, "results": results}
+
+
+# =================== SETTINGS ===================
+@api.get("/settings")
+async def settings_get(user: dict = Depends(require_admin)):
+    s = await get_settings()
+    return {**s, "ingest_api_key_set": bool(os.environ.get("INGEST_API_KEY"))}
+
+
+@api.put("/settings")
+async def settings_put(body: SettingsIn, user: dict = Depends(require_admin)):
+    update = {k: v for k, v in body.model_dump().items() if v is not None}
+    if update:
+        await db.settings.update_one({"id": "global"}, {"$set": update}, upsert=True)
+    return await get_settings()
+
+
+@api.get("/ingest/info")
+async def ingest_info(user: dict = Depends(require_admin)):
+    """Return helpful info for configuring the gateway."""
+    devices = await db.devices.find({}, {"_id": 0}).to_list(500)
+    return {
+        "endpoint": "/api/ingest",
+        "method": "POST",
+        "auth_header": "X-API-Key",
+        "api_key": os.environ.get("INGEST_API_KEY", ""),
+        "example_payload": {"DeviceID": "1", "P1": "1305", "P2": "2004", "P3": "1840"},
+        "devices": [{"id": d["id"], "name": d["name"], "external_id": d.get("external_id", "")} for d in devices],
+    }
+
+
+# =================== APP SETUP ===================
+app.include_router(api)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
+    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
+async def shutdown():
+    mongo_client.close()
