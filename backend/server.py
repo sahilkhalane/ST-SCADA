@@ -552,16 +552,27 @@ async def delete_tag(tag_id: str, user: dict = Depends(require_admin)):
 
 
 @api.get("/tags/{tag_id}/history")
-async def tag_history(tag_id: str, minutes: int = 30, user: dict = Depends(get_current_user)):
+async def tag_history(tag_id: str, minutes: int = 30,
+                       start: Optional[str] = None, end: Optional[str] = None,
+                       user: dict = Depends(get_current_user)):
     tag = await db.tags.find_one({"id": tag_id}, {"_id": 0})
     if not tag:
         raise HTTPException(404, "Not found")
     if user["role"] != "admin" and tag.get("site_id") != user.get("site_id"):
         raise HTTPException(403, "Forbidden")
-    cutoff = (now_utc() - timedelta(minutes=minutes)).isoformat()
-    readings = await db.readings.find(
-        {"tag_id": tag_id, "ts": {"$gte": cutoff}}, {"_id": 0}
-    ).sort("ts", 1).to_list(5000)
+    q = {"tag_id": tag_id}
+    if start or end:
+        ts_q = {}
+        if start:
+            try: ts_q["$gte"] = datetime.fromisoformat(start.replace("Z", "+00:00")).isoformat()
+            except Exception: raise HTTPException(400, "Invalid start datetime")
+        if end:
+            try: ts_q["$lte"] = datetime.fromisoformat(end.replace("Z", "+00:00")).isoformat()
+            except Exception: raise HTTPException(400, "Invalid end datetime")
+        q["ts"] = ts_q
+    else:
+        q["ts"] = {"$gte": (now_utc() - timedelta(minutes=minutes)).isoformat()}
+    readings = await db.readings.find(q, {"_id": 0}).sort("ts", 1).to_list(20000)
     return {"tag": tag, "readings": readings}
 
 

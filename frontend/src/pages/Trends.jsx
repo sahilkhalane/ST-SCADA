@@ -1,39 +1,71 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import {
-  Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis
+  CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Line, LineChart, Legend
 } from "recharts";
+
+const PALETTE = ["#00E5FF", "#FFB300", "#00E676", "#FF3B30", "#B388FF", "#FF7043", "#26C6DA", "#EC407A"];
 
 export default function Trends() {
   const [tags, setTags] = useState([]);
-  const [tagId, setTagId] = useState("");
+  const [selected, setSelected] = useState([]);   // tag IDs (max 8)
+  const [mode, setMode] = useState("window");      // "window" | "range"
   const [minutes, setMinutes] = useState(15);
-  const [data, setData] = useState([]);
-  const [tag, setTag] = useState(null);
+  const initEnd = new Date();
+  const initStart = new Date(Date.now() - 60 * 60 * 1000);
+  const fmtLocal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const [startDt, setStartDt] = useState(fmtLocal(initStart));
+  const [endDt, setEndDt] = useState(fmtLocal(initEnd));
+  const [series, setSeries] = useState({});       // { tag_id: [{ts, v}] }
 
   useEffect(() => {
     api.get("/tags").then(({ data }) => {
       const analog = data.filter(t => t.tag_type === "analog");
       setTags(analog);
-      if (analog[0]) setTagId(analog[0].id);
+      if (analog[0]) setSelected([analog[0].id]);
     });
   }, []);
 
   useEffect(() => {
-    if (!tagId) return;
+    if (!selected.length) { setSeries({}); return; }
     let mounted = true;
     const load = async () => {
+      const params = mode === "window"
+        ? { minutes }
+        : { start: new Date(startDt).toISOString(), end: new Date(endDt).toISOString() };
       try {
-        const { data } = await api.get(`/tags/${tagId}/history`, { params: { minutes } });
+        const all = await Promise.all(
+          selected.map(id => api.get(`/tags/${id}/history`, { params }).then(r => [id, r.data]))
+        );
         if (!mounted) return;
-        setTag(data.tag);
-        setData(data.readings.map(r => ({ ts: new Date(r.ts).toLocaleTimeString(), v: r.value, status: r.status })));
+        const map = {};
+        all.forEach(([id, d]) => { map[id] = d.readings; });
+        setSeries(map);
       } catch {}
     };
     load();
-    const iv = setInterval(load, 2000);
-    return () => { mounted = false; clearInterval(iv); };
-  }, [tagId, minutes]);
+    const iv = mode === "window" ? setInterval(load, 3000) : null;
+    return () => { mounted = false; if (iv) clearInterval(iv); };
+  }, [selected, mode, minutes, startDt, endDt]);
+
+  // Merge series by timestamp
+  const data = useMemo(() => {
+    const map = new Map();
+    for (const [id, arr] of Object.entries(series)) {
+      for (const r of arr) {
+        const k = r.ts;
+        if (!map.has(k)) map.set(k, { ts: new Date(r.ts).toLocaleTimeString() });
+        map.get(k)[id] = r.value;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.ts.localeCompare(b.ts));
+  }, [series]);
+
+  const toggleTag = (id) => {
+    setSelected(s => s.includes(id) ? s.filter(x => x !== id) : (s.length >= 8 ? s : [...s, id]));
+  };
+
+  const tagById = Object.fromEntries(tags.map(t => [t.id, t]));
 
   return (
     <div className="space-y-6">
@@ -42,59 +74,76 @@ export default function Trends() {
         <h1 className="font-heading font-black text-4xl tracking-tighter">Trends</h1>
       </div>
 
-      <div className="flex flex-wrap gap-3 items-end">
-        <div>
-          <div className="scada-label mb-1">TAG</div>
-          <select value={tagId} onChange={(e) => setTagId(e.target.value)} data-testid="trend-tag-select" className="border px-3 py-2 text-sm font-mono-metric min-w-[260px]">
-            {tags.map(t => <option key={t.id} value={t.id}>{t.name} ({t.unit})</option>)}
-          </select>
+      <div className="grid grid-cols-12 gap-1">
+        {/* Tag selector */}
+        <div className="col-span-12 lg:col-span-3 scada-panel p-3 max-h-[420px] overflow-y-auto">
+          <div className="scada-label mb-2">TAGS ({selected.length}/8)</div>
+          {tags.map((t, i) => {
+            const idx = selected.indexOf(t.id);
+            return (
+              <label key={t.id} className="flex items-center gap-2 py-1.5 cursor-pointer hover:bg-[#1E2226]/50 px-2" data-testid={`trend-toggle-${t.id}`}>
+                <input type="checkbox" checked={idx >= 0} onChange={() => toggleTag(t.id)} className="!w-3 !h-3" />
+                <span className="w-3 h-3 inline-block" style={{ background: idx >= 0 ? PALETTE[idx % 8] : "#2C3238" }} />
+                <span className="font-mono-metric text-xs text-[#E3E8EE] truncate">{t.name}</span>
+                <span className="font-mono-metric text-[10px] text-[#5A6573] ml-auto">{t.unit}</span>
+              </label>
+            );
+          })}
         </div>
-        <div>
-          <div className="scada-label mb-1">WINDOW</div>
-          <div className="flex gap-1">
-            {[5, 15, 60, 240, 720].map(m => (
-              <button
-                key={m}
-                onClick={() => setMinutes(m)}
-                data-testid={`window-${m}`}
-                className={`px-3 py-2 border font-mono-metric text-xs ${minutes === m ? "border-[#00E5FF] text-[#00E5FF]" : "border-[#2C3238] text-[#9BA4B5]"}`}
-              >
-                {m < 60 ? `${m}m` : `${m / 60}h`}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
 
-      <div className="scada-panel p-4">
-        <div className="flex justify-between items-baseline mb-4">
-          <div>
-            <div className="scada-label">{tag?.name}</div>
-            <div className="font-mono-metric text-5xl text-[#E3E8EE]">
-              {tag?.current_value?.toFixed?.(2) ?? "—"} <span className="text-base text-[#9BA4B5]">{tag?.unit}</span>
+        {/* Chart + controls */}
+        <div className="col-span-12 lg:col-span-9 space-y-3">
+          <div className="scada-panel p-4 flex flex-wrap gap-4 items-end">
+            <div className="flex gap-1" data-testid="trend-mode">
+              {["window", "range"].map(m => (
+                <button key={m} onClick={() => setMode(m)} data-testid={`mode-${m}`}
+                  className={`px-3 py-2 border font-mono-metric text-xs uppercase tracking-wider ${mode === m ? "border-[#00E5FF] text-[#00E5FF]" : "border-[#2C3238] text-[#9BA4B5]"}`}>
+                  {m === "window" ? "Live Window" : "Date Range"}
+                </button>
+              ))}
+            </div>
+            {mode === "window" ? (
+              <div className="flex gap-1">
+                {[5, 15, 60, 240, 720].map(m => (
+                  <button key={m} onClick={() => setMinutes(m)} data-testid={`window-${m}`}
+                    className={`px-3 py-2 border font-mono-metric text-xs ${minutes === m ? "border-[#00E5FF] text-[#00E5FF]" : "border-[#2C3238] text-[#9BA4B5]"}`}>
+                    {m < 60 ? `${m}m` : `${m / 60}h`}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <>
+                <div>
+                  <div className="scada-label mb-1">START</div>
+                  <input type="datetime-local" value={startDt} onChange={(e) => setStartDt(e.target.value)} data-testid="trend-start" className="border px-3 py-2 text-xs font-mono-metric" />
+                </div>
+                <div>
+                  <div className="scada-label mb-1">END</div>
+                  <input type="datetime-local" value={endDt} onChange={(e) => setEndDt(e.target.value)} data-testid="trend-end" className="border px-3 py-2 text-xs font-mono-metric" />
+                </div>
+              </>
+            )}
+            <div className="ml-auto font-mono-metric text-[10px] text-[#5A6573]">{data.length} SAMPLES</div>
+          </div>
+
+          <div className="scada-panel p-4">
+            <div className="h-[420px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={data}>
+                  <CartesianGrid stroke="#2C3238" strokeDasharray="2 4" />
+                  <XAxis dataKey="ts" stroke="#5A6573" tick={{ fontSize: 10, fontFamily: "IBM Plex Mono" }} interval="preserveStartEnd" minTickGap={50} />
+                  <YAxis stroke="#5A6573" tick={{ fontSize: 10, fontFamily: "IBM Plex Mono" }} domain={["auto", "auto"]} />
+                  <Tooltip contentStyle={{ background: "#0B0D0F", border: "1px solid #2C3238", borderRadius: 0, fontFamily: "IBM Plex Mono", fontSize: 12 }}
+                    formatter={(v, key) => [v, tagById[key]?.name || key]} />
+                  <Legend wrapperStyle={{ fontFamily: "IBM Plex Mono", fontSize: 10 }}
+                    formatter={(value) => tagById[value]?.name || value} />
+                  {selected.map((id, i) => (
+                    <Line key={id} type="monotone" dataKey={id} stroke={PALETTE[i % 8]} strokeWidth={2} dot={false} isAnimationActive={false} connectNulls />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
             </div>
           </div>
-          <div className="text-right">
-            <div className="scada-label">SAMPLES</div>
-            <div className="font-mono-metric text-2xl">{data.length}</div>
-          </div>
-        </div>
-        <div className="h-80">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={data}>
-              <defs>
-                <linearGradient id="trendGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#00E5FF" stopOpacity={0.6} />
-                  <stop offset="100%" stopColor="#00E5FF" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid stroke="#2C3238" strokeDasharray="2 4" />
-              <XAxis dataKey="ts" stroke="#5A6573" tick={{ fontSize: 10, fontFamily: "IBM Plex Mono" }} interval="preserveStartEnd" minTickGap={50} />
-              <YAxis stroke="#5A6573" tick={{ fontSize: 10, fontFamily: "IBM Plex Mono" }} domain={["auto", "auto"]} />
-              <Tooltip contentStyle={{ background: "#0B0D0F", border: "1px solid #2C3238", borderRadius: 0, fontFamily: "IBM Plex Mono", fontSize: 12 }} />
-              <Area dataKey="v" stroke="#00E5FF" fill="url(#trendGrad)" strokeWidth={2} isAnimationActive={false} />
-            </AreaChart>
-          </ResponsiveContainer>
         </div>
       </div>
     </div>
