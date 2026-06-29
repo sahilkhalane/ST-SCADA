@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from "react";
 import { api } from "../lib/api";
+import { useScadaWS } from "../lib/useScadaWS";
 import { Activity, AlertTriangle, Cpu, Bell, Zap } from "lucide-react";
 import { Area, AreaChart, ResponsiveContainer } from "recharts";
 
@@ -94,9 +95,17 @@ export default function Dashboard() {
       } catch (e) { /* */ }
     };
     load();
-    const iv = setInterval(load, 2000);
+    const iv = setInterval(load, 5000);   // reconcile every 5s; WS handles per-tag updates
     return () => { mounted = false; clearInterval(iv); };
   }, [siteId]);
+
+  // Live tag updates via WebSocket
+  useScadaWS((msg) => {
+    if (msg.type === "tag_update") {
+      if (siteId && msg.site_id !== siteId) return;
+      setTags((prev) => prev.map(t => t.id === msg.tag_id ? { ...t, current_value: msg.value, current_status: msg.status, last_update: msg.ts } : t));
+    }
+  });
 
   return (
     <div className="space-y-6">

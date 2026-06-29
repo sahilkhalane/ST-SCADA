@@ -15,7 +15,7 @@ from typing import List, Optional, Literal, Dict, Any
 
 import bcrypt
 import jwt
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Request, Response, Query, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPBearer
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -37,6 +37,28 @@ log = logging.getLogger("scada")
 
 app = FastAPI(title="SCADA Backend")
 api = APIRouter(prefix="/api")
+
+
+class WSManager:
+    def __init__(self):
+        self.active: List[WebSocket] = []
+    async def connect(self, ws: WebSocket):
+        await ws.accept()
+        self.active.append(ws)
+    def disconnect(self, ws: WebSocket):
+        if ws in self.active:
+            self.active.remove(ws)
+    async def broadcast(self, msg: dict):
+        dead = []
+        for ws in self.active:
+            try:
+                await ws.send_json(msg)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws)
+
+ws_manager = WSManager()
 
 
 # =================== UTILS ===================
@@ -121,11 +143,18 @@ class SiteIn(BaseModel):
 class DeviceIn(BaseModel):
     site_id: str
     name: str
-    device_type: str = "PLC"   # PLC, Gateway, RTU, etc.
-    protocol: str = "Modbus"   # Modbus, MQTT, OPC-UA
+    device_type: str = "PLC"
+    protocol: str = "Modbus"
     address: Optional[str] = ""
     status: Literal["online", "offline", "warning"] = "online"
-    external_id: Optional[str] = ""   # DeviceID sent by the gateway
+    external_id: Optional[str] = ""
+    # Server-side connector config
+    connector: Literal["none", "modbus_tcp", "opcua"] = "none"
+    host: Optional[str] = ""
+    port: Optional[int] = 502
+    unit_id: Optional[int] = 1
+    opcua_url: Optional[str] = ""
+    poll_interval_ms: Optional[int] = 1000
 
 
 class TagIn(BaseModel):
@@ -141,9 +170,15 @@ class TagIn(BaseModel):
     warning_high: Optional[float] = None
     critical_low: Optional[float] = None
     critical_high: Optional[float] = None
-    param_name: Optional[str] = ""   # Gateway JSON key (e.g., "P1", "P2")
-    scale: float = 1.0               # raw_value * scale + offset → engineering value
+    param_name: Optional[str] = ""
+    scale: float = 1.0
     offset: float = 0.0
+    # Modbus
+    register_address: Optional[int] = None
+    register_type: Literal["holding", "input", "coil", "discrete"] = "holding"
+    register_count: int = 1
+    # OPC-UA
+    opcua_node_id: Optional[str] = ""
 
 
 class SettingsIn(BaseModel):
@@ -204,6 +239,7 @@ async def startup():
 
     # Start simulator
     asyncio.create_task(simulator_loop())
+    asyncio.create_task(connector_loop())
     log.info("SCADA backend ready")
 
 
@@ -359,8 +395,12 @@ async def simulator_loop():
 
             if readings:
                 await db.readings.insert_many(readings)
+                for r in readings:
+                    await ws_manager.broadcast({"type": "tag_update", **r})
             if alarms_to_add:
                 await db.alarms.insert_many(alarms_to_add)
+                for a in alarms_to_add:
+                    await ws_manager.broadcast({"type": "alarm_new", **a})
 
             # Prune readings older than 24h to keep DB light
             cutoff = (now_utc() - timedelta(hours=24)).isoformat()
@@ -671,6 +711,110 @@ async def dashboard_summary(site_id: Optional[str] = None, user: dict = Depends(
     }
 
 
+@app.websocket("/api/ws")
+async def websocket_endpoint(websocket: WebSocket):
+    await ws_manager.connect(websocket)
+    try:
+        await websocket.send_json({"type": "hello", "ts": now_utc().isoformat()})
+        while True:
+            await asyncio.wait_for(websocket.receive_text(), timeout=60)
+    except (WebSocketDisconnect, asyncio.TimeoutError, Exception):
+        ws_manager.disconnect(websocket)
+
+
+# =================== MODBUS / OPC-UA CONNECTORS ===================
+async def _poll_modbus_device(device: dict, tags: List[dict]):
+    try:
+        from pymodbus.client import AsyncModbusTcpClient
+    except Exception as e:
+        log.warning(f"pymodbus missing: {e}")
+        return
+    host = device.get("host") or ""
+    port = int(device.get("port") or 502)
+    unit = int(device.get("unit_id") or 1)
+    if not host:
+        return
+    client = AsyncModbusTcpClient(host, port=port)
+    try:
+        ok = await client.connect()
+        if not ok:
+            await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "offline"}})
+            return
+        await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "online"}})
+        for tag in tags:
+            addr = tag.get("register_address")
+            if addr is None:
+                continue
+            rtype = tag.get("register_type", "holding")
+            count = int(tag.get("register_count") or 1)
+            try:
+                if rtype == "holding":
+                    rr = await client.read_holding_registers(addr, count=count, slave=unit)
+                elif rtype == "input":
+                    rr = await client.read_input_registers(addr, count=count, slave=unit)
+                elif rtype == "coil":
+                    rr = await client.read_coils(addr, count=count, slave=unit)
+                else:
+                    rr = await client.read_discrete_inputs(addr, count=count, slave=unit)
+                if rr.isError():
+                    continue
+                regs = rr.registers if hasattr(rr, "registers") else rr.bits
+                raw = float(regs[0]) if regs else 0.0
+                await _apply_reading(tag, raw, now_utc())
+            except Exception as e:
+                log.debug(f"modbus read {tag['name']}: {e}")
+    except Exception as e:
+        log.warning(f"modbus device {device['name']}: {e}")
+        await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "offline"}})
+    finally:
+        try: client.close()
+        except Exception: pass
+
+
+async def _poll_opcua_device(device: dict, tags: List[dict]):
+    try:
+        from asyncua import Client as OpcUaClient
+    except Exception:
+        return
+    url = device.get("opcua_url") or ""
+    if not url:
+        return
+    try:
+        async with OpcUaClient(url=url, timeout=5) as client:
+            await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "online"}})
+            for tag in tags:
+                nid = tag.get("opcua_node_id")
+                if not nid:
+                    continue
+                try:
+                    node = client.get_node(nid)
+                    val = await node.read_value()
+                    raw = float(val)
+                    await _apply_reading(tag, raw, now_utc())
+                except Exception as e:
+                    log.debug(f"opcua read {tag['name']}: {e}")
+    except Exception as e:
+        log.warning(f"opcua device {device['name']}: {e}")
+        await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "offline"}})
+
+
+async def connector_loop():
+    while True:
+        try:
+            devices = await db.devices.find({"connector": {"$in": ["modbus_tcp", "opcua"]}}, {"_id": 0}).to_list(500)
+            for dev in devices:
+                tags = await db.tags.find({"device_id": dev["id"]}, {"_id": 0}).to_list(500)
+                if dev.get("connector") == "modbus_tcp":
+                    asyncio.create_task(_poll_modbus_device(dev, tags))
+                elif dev.get("connector") == "opcua":
+                    asyncio.create_task(_poll_opcua_device(dev, tags))
+        except Exception as e:
+            log.exception(f"connector loop: {e}")
+        # min interval across devices
+        intervals = [int(d.get("poll_interval_ms") or 1000) for d in (devices or [])]
+        await asyncio.sleep(max(0.2, (min(intervals) if intervals else 1000) / 1000.0))
+
+
 @api.get("/")
 async def root():
     return {"service": "SCADA Backend", "status": "running"}
@@ -700,6 +844,10 @@ async def _apply_reading(tag: dict, raw_value: float, ts: datetime) -> dict:
     await db.readings.insert_one({
         "tag_id": tag["id"], "site_id": tag["site_id"],
         "value": eng_val, "status": status, "ts": ts.isoformat()
+    })
+    await ws_manager.broadcast({
+        "type": "tag_update", "tag_id": tag["id"], "site_id": tag["site_id"],
+        "value": eng_val, "status": status, "ts": ts.isoformat(), "name": tag["name"]
     })
     if status in ("warning", "critical"):
         recent = await db.alarms.find_one({"tag_id": tag["id"], "active": True})

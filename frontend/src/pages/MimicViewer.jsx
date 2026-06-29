@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { api } from "../lib/api";
+import { useScadaWS } from "../lib/useScadaWS";
 import { ArrowLeft, Pencil } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { MimicWidget } from "./MimicEditor";
@@ -23,9 +24,15 @@ export default function MimicViewer() {
       } catch {}
     };
     load();
-    const iv = setInterval(load, 2000);
+    const iv = setInterval(load, 8000);
     return () => { mounted = false; clearInterval(iv); };
   }, [id]);
+
+  useScadaWS((msg) => {
+    if (msg.type === "tag_update") {
+      setTags((prev) => prev.map(t => t.id === msg.tag_id ? { ...t, current_value: msg.value, current_status: msg.status } : t));
+    }
+  });
 
   if (!mimic) return <div className="text-[#9BA4B5] font-mono-metric">LOADING…</div>;
   const tagById = Object.fromEntries(tags.map(t => [t.id, t]));

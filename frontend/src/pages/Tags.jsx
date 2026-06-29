@@ -8,6 +8,7 @@ const empty = {
   min_value: 0, max_value: 100, sim_pattern: "sine",
   warning_low: 20, warning_high: 80, critical_low: 10, critical_high: 90,
   param_name: "", scale: 1, offset: 0,
+  register_address: "", register_type: "holding", register_count: 1, opcua_node_id: "",
 };
 
 export default function Tags() {
@@ -35,6 +36,8 @@ export default function Tags() {
         critical_high: form.critical_high === "" ? null : parseFloat(form.critical_high),
         scale: parseFloat(form.scale) || 1,
         offset: parseFloat(form.offset) || 0,
+        register_address: form.register_address === "" || form.register_address === null ? null : parseInt(form.register_address),
+        register_count: parseInt(form.register_count) || 1,
       };
       if (editId) await api.put(`/tags/${editId}`, payload);
       else await api.post("/tags", payload);
@@ -116,6 +119,20 @@ export default function Tags() {
             <Field label="Warn High"><input type="number" step="any" value={form.warning_high ?? ""} onChange={(e) => setForm({ ...form, warning_high: e.target.value })} className={inputCls()} /></Field>
             <Field label="Crit Low"><input type="number" step="any" value={form.critical_low ?? ""} onChange={(e) => setForm({ ...form, critical_low: e.target.value })} className={inputCls()} /></Field>
             <Field label="Crit High"><input type="number" step="any" value={form.critical_high ?? ""} onChange={(e) => setForm({ ...form, critical_high: e.target.value })} className={inputCls()} /></Field>
+          </div>
+          <div className="border-t border-[#2C3238] mt-3 pt-3">
+            <div className="scada-label mb-2">PROTOCOL ADDRESSING (for server-side connector)</div>
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Modbus Register"><input type="number" value={form.register_address ?? ""} onChange={(e) => setForm({ ...form, register_address: e.target.value })} placeholder="40001 → 0" className={inputCls()} /></Field>
+              <Field label="Reg Type">
+                <select value={form.register_type} onChange={(e) => setForm({ ...form, register_type: e.target.value })} className={inputCls()}>
+                  <option value="holding">holding</option><option value="input">input</option>
+                  <option value="coil">coil</option><option value="discrete">discrete</option>
+                </select>
+              </Field>
+              <Field label="Reg Count"><input type="number" value={form.register_count || 1} onChange={(e) => setForm({ ...form, register_count: e.target.value })} className={inputCls()} /></Field>
+            </div>
+            <Field label="OPC-UA Node ID"><input value={form.opcua_node_id || ""} onChange={(e) => setForm({ ...form, opcua_node_id: e.target.value })} placeholder="ns=2;s=Channel1.Device1.Tag1" className={inputCls()} /></Field>
           </div>
           <div className="flex justify-end gap-2 mt-4"><PrimaryBtn type="submit" data-testid="save-tag">Save</PrimaryBtn></div>
         </form>

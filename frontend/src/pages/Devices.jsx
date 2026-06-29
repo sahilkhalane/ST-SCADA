@@ -3,7 +3,7 @@ import { api, formatApiError } from "../lib/api";
 import { Modal, Field, inputCls, PrimaryBtn, GhostBtn, DangerBtn, DataTable } from "../components/DataTable";
 import { toast } from "sonner";
 
-const empty = { site_id: "", name: "", device_type: "PLC", protocol: "Modbus", address: "", status: "online", external_id: "" };
+const empty = { site_id: "", name: "", device_type: "PLC", protocol: "Modbus", address: "", status: "online", external_id: "", connector: "none", host: "", port: 502, unit_id: 1, opcua_url: "", poll_interval_ms: 1000 };
 
 export default function Devices() {
   const [rows, setRows] = useState([]);
@@ -88,6 +88,26 @@ export default function Devices() {
           </Field>
           <Field label="Address"><input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className={inputCls()} /></Field>
           <Field label="Gateway DeviceID (external)"><input value={form.external_id || ""} onChange={(e) => setForm({ ...form, external_id: e.target.value })} placeholder="e.g. 1" className={inputCls()} data-testid="device-external-id" /></Field>
+          <Field label="Server-side Connector">
+            <select value={form.connector} onChange={(e) => setForm({ ...form, connector: e.target.value })} className={inputCls()} data-testid="device-connector">
+              <option value="none">none (push from gateway)</option>
+              <option value="modbus_tcp">Modbus TCP (poll)</option>
+              <option value="opcua">OPC-UA (poll)</option>
+            </select>
+          </Field>
+          {form.connector === "modbus_tcp" && (
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Host"><input value={form.host || ""} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="192.168.1.10" className={inputCls()} /></Field>
+              <Field label="Port"><input type="number" value={form.port || 502} onChange={(e) => setForm({ ...form, port: parseInt(e.target.value) || 502 })} className={inputCls()} /></Field>
+              <Field label="Unit ID"><input type="number" value={form.unit_id || 1} onChange={(e) => setForm({ ...form, unit_id: parseInt(e.target.value) || 1 })} className={inputCls()} /></Field>
+            </div>
+          )}
+          {form.connector === "opcua" && (
+            <Field label="OPC-UA Endpoint URL"><input value={form.opcua_url || ""} onChange={(e) => setForm({ ...form, opcua_url: e.target.value })} placeholder="opc.tcp://server:4840" className={inputCls()} /></Field>
+          )}
+          {form.connector !== "none" && (
+            <Field label="Poll Interval (ms)"><input type="number" value={form.poll_interval_ms || 1000} onChange={(e) => setForm({ ...form, poll_interval_ms: parseInt(e.target.value) || 1000 })} className={inputCls()} /></Field>
+          )}
           <Field label="Status">
             <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} className={inputCls()}>
               <option value="online">online</option><option value="warning">warning</option><option value="offline">offline</option>
