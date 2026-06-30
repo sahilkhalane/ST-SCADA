@@ -39,7 +39,7 @@ export default function AppShell({ children }) {
       {/* Sidebar */}
       <aside className="w-60 border-r border-[#2C3238] bg-[#0B0D0F] flex flex-col sticky top-0 h-screen shrink-0" data-testid="sidebar">
         <div className="h-14 flex items-center px-4 border-b border-[#2C3238] gap-3">
-          <img src="/images/st-logo.png" className="text-[#00E5FF]" height="70" width="80" alt="ST-Scada Logo"></img>   
+          <img src="/images/st-logo.png" className="text-[#00E5FF]" height="40" width="80" alt="ST-Scada Logo"></img>   
           {/* <Radio className="text-[#00E5FF]" size={22} /> */}
           <div>
             <div className="font-heading font-black text-base leading-none">ST<span className="text-[#00E5FF]">.SCADA</span></div>
