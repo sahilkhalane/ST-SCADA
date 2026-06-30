@@ -37,9 +37,9 @@ export default function AppShell({ children }) {
   return (
     <div className="min-h-screen flex bg-[#0B0D0F] text-[#E3E8EE]">
       {/* Sidebar */}
-      <aside className="w-60 border-r border-[#2C3238] bg-[#0B0D0F] flex flex-col" data-testid="sidebar">
+      <aside className="w-60 border-r border-[#2C3238] bg-[#0B0D0F] flex flex-col sticky top-0 h-screen shrink-0" data-testid="sidebar">
         <div className="h-14 flex items-center px-4 border-b border-[#2C3238] gap-3">
-          <img src="/images/st-logo.png" className="text-[#00E5FF]" height="30" width="50" alt="ST-Scada Logo"></img>   
+          <img src="/images/st-logo.png" className="text-[#00E5FF]" height="70" width="80" alt="ST-Scada Logo"></img>   
           {/* <Radio className="text-[#00E5FF]" size={22} /> */}
           <div>
             <div className="font-heading font-black text-base leading-none">ST<span className="text-[#00E5FF]">.SCADA</span></div>
@@ -47,7 +47,7 @@ export default function AppShell({ children }) {
             <div className="scada-label leading-none mt-1">v1.0 // industrial</div>
           </div>
         </div>
-        <nav className="flex-1 py-2">
+        <nav className="flex-1 py-2 overflow-y-auto">
           {items.map((it) => (
             <NavLink
               key={it.to}
