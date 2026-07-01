@@ -922,17 +922,17 @@ async def ingest(payload: Dict[str, Any], request: Request, key: Optional[str] =
         tags = await db.tags.find({"device_id": device["id"]}, {"_id": 0}).to_list(500)
         by_param = {t.get("param_name"): t for t in tags if t.get("param_name")}
 
-        for key, raw in rec.items():
-            if key in ("DeviceID", "deviceId", "device_id", "timestamp", "api_key", "ApiKey", "apiKey"):
+        for pkey, raw in rec.items():
+            if pkey in ("DeviceID", "deviceId", "device_id", "timestamp", "api_key", "ApiKey", "apiKey"):
                 continue
-            tag = by_param.get(key)
+            tag = by_param.get(pkey)
             if not tag:
-                errors.append({"DeviceID": device_ext, "param": key, "error": "no tag mapped"})
+                errors.append({"DeviceID": device_ext, "param": pkey, "error": "no tag mapped"})
                 continue
             try:
                 raw_val = float(raw)
             except (TypeError, ValueError):
-                errors.append({"param": key, "error": f"non-numeric: {raw}"})
+                errors.append({"param": pkey, "error": f"non-numeric: {raw}"})
                 continue
             r = await _apply_reading(tag, raw_val, ts)
             results.append(r)
