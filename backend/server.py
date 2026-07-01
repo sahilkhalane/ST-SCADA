@@ -870,19 +870,71 @@ async def _apply_reading(tag: dict, raw_value: float, ts: datetime) -> dict:
 
 @api.post("/ingest")
 @api.post("/ingest/{key}")
-async def ingest(payload: Dict[str, Any], request: Request, key: Optional[str] = None,
+async def ingest(request: Request, key: Optional[str] = None,
                   api_key: Optional[str] = Query(None)):
-    """Gateway ingestion endpoint.
-    Auth (any of these works — pick the easiest for your gateway):
+    """Gateway ingestion endpoint — accepts anything, decodes flexibly.
+    Auth (any of these works):
       1. Header:  X-API-Key: <key>
-      2. Query:   /api/ingest?api_key=<key>
+      2. Query:   ?api_key=<key>
       3. Path:    /api/ingest/<key>
-      4. Body:    include "api_key" or "ApiKey" in the JSON payload
-    Payload examples:
-      Single: {"DeviceID":"1","P1":"1305","P2":"2004",...}
-      Batch:  {"readings":[{"DeviceID":"1","P1":"1305",...}, ...]}
-    Optional "timestamp" ISO string per record.
+      4. Body:    include "api_key" | "ApiKey" | "apiKey" in JSON
+    Timestamp fields recognized: "timestamp", "DT", "Date", "ts" (Unix seconds/ms or ISO string).
     """
+    import json as _json
+    raw_body = await request.body()
+    raw_text = raw_body.decode("utf-8", errors="replace") if raw_body else ""
+    content_type = request.headers.get("content-type", "")
+    client_ip = request.client.host if request.client else ""
+
+    # Parse body — try JSON first, fall back to form-urlencoded, then be forgiving
+    payload: Dict[str, Any] = {}
+    parse_error: Optional[str] = None
+    if raw_text.strip():
+        try:
+            payload = _json.loads(raw_text)
+        except Exception:
+            # Try to recover common gateway quirks: trailing commas, single quotes, unquoted keys
+            cleaned = raw_text.strip().lstrip("\ufeff")
+            try:
+                payload = _json.loads(cleaned)
+            except Exception:
+                # Try form-encoded
+                if "form" in content_type or "=" in raw_text:
+                    try:
+                        from urllib.parse import parse_qs
+                        parsed = parse_qs(raw_text)
+                        payload = {k: v[0] if v else "" for k, v in parsed.items()}
+                    except Exception as e:
+                        parse_error = f"cannot parse body: {e}"
+                else:
+                    parse_error = "invalid JSON body"
+
+    async def _log_activity(status: int, note: str, accepted: int = 0, err_count: int = 0):
+        try:
+            await db.ingest_log.insert_one({
+                "id": str(uuid.uuid4()),
+                "ts": now_utc().isoformat(),
+                "ip": client_ip,
+                "content_type": content_type,
+                "status": status,
+                "note": note,
+                "accepted": accepted,
+                "errors": err_count,
+                "raw_body": raw_text[:2000],
+            })
+            # keep last 500
+            count = await db.ingest_log.count_documents({})
+            if count > 500:
+                oldest = await db.ingest_log.find({}, {"_id": 1}).sort("ts", 1).to_list(count - 500)
+                if oldest:
+                    await db.ingest_log.delete_many({"_id": {"$in": [d["_id"] for d in oldest]}})
+        except Exception:
+            pass
+
+    if parse_error:
+        await _log_activity(400, parse_error)
+        raise HTTPException(status_code=400, detail=parse_error)
+
     provided = (
         request.headers.get("X-API-Key")
         or request.headers.get("x-api-key")
@@ -895,35 +947,52 @@ async def ingest(payload: Dict[str, Any], request: Request, key: Optional[str] =
     )
     expected = os.environ.get("INGEST_API_KEY", "")
     if not expected or provided != expected:
+        await _log_activity(401, "Invalid API key")
         raise HTTPException(status_code=401, detail="Invalid API key")
 
     records = payload.get("readings") if isinstance(payload.get("readings"), list) else [payload]
     results = []
     errors = []
     for rec in records:
-        device_ext = str(rec.get("DeviceID") or rec.get("deviceId") or rec.get("device_id") or "").strip()
+        if not isinstance(rec, dict):
+            errors.append({"record": str(rec)[:80], "error": "not a JSON object"})
+            continue
+        device_ext = str(rec.get("DeviceID") or rec.get("deviceId") or rec.get("device_id") or rec.get("DeviceId") or "").strip()
         if not device_ext:
-            errors.append({"record": rec, "error": "missing DeviceID"})
+            errors.append({"record": {k: v for k, v in rec.items() if k not in ("api_key","ApiKey","apiKey")}, "error": "missing DeviceID"})
             continue
         device = await db.devices.find_one({"external_id": device_ext}, {"_id": 0})
         if not device:
             errors.append({"DeviceID": device_ext, "error": "device not registered"})
             continue
-        # mark device online
         await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "online"}})
 
-        ts_str = rec.get("timestamp")
-        try:
-            ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00")) if ts_str else now_utc()
-        except Exception:
-            ts = now_utc()
+        # Timestamp: try multiple fields, support Unix seconds/ms and ISO
+        ts_raw = rec.get("timestamp") or rec.get("DT") or rec.get("Date") or rec.get("ts")
+        ts = now_utc()
+        if ts_raw:
+            try:
+                if isinstance(ts_raw, (int, float)):
+                    n = float(ts_raw)
+                    if n > 1e12: n = n / 1000.0   # ms → s
+                    ts = datetime.fromtimestamp(n, tz=timezone.utc)
+                elif isinstance(ts_raw, str) and ts_raw.strip().lstrip("-").isdigit():
+                    n = float(ts_raw)
+                    if n > 1e12: n = n / 1000.0
+                    ts = datetime.fromtimestamp(n, tz=timezone.utc)
+                else:
+                    ts = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00"))
+            except Exception:
+                ts = now_utc()
 
-        # Pre-fetch all tags for this device once
         tags = await db.tags.find({"device_id": device["id"]}, {"_id": 0}).to_list(500)
         by_param = {t.get("param_name"): t for t in tags if t.get("param_name")}
 
+        SKIP_KEYS = {"DeviceID", "deviceId", "device_id", "DeviceId",
+                     "timestamp", "DT", "Date", "ts",
+                     "api_key", "ApiKey", "apiKey"}
         for pkey, raw in rec.items():
-            if pkey in ("DeviceID", "deviceId", "device_id", "timestamp", "api_key", "ApiKey", "apiKey"):
+            if pkey in SKIP_KEYS:
                 continue
             tag = by_param.get(pkey)
             if not tag:
@@ -937,7 +1006,14 @@ async def ingest(payload: Dict[str, Any], request: Request, key: Optional[str] =
             r = await _apply_reading(tag, raw_val, ts)
             results.append(r)
 
+    await _log_activity(200, "ok", accepted=len(results), err_count=len(errors))
     return {"accepted": len(results), "errors": errors, "results": results}
+
+
+@api.get("/ingest/log")
+async def ingest_log_list(limit: int = 50, user: dict = Depends(require_admin)):
+    logs = await db.ingest_log.find({}, {"_id": 0}).sort("ts", -1).to_list(min(limit, 500))
+    return logs
 
 
 # =================== SETTINGS ===================

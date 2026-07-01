@@ -9,6 +9,7 @@ export default function Ingestion() {
   const [info, setInfo] = useState(null);
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [logs, setLogs] = useState([]);
 
   const load = async () => {
     try {
@@ -17,6 +18,18 @@ export default function Ingestion() {
     } catch (e) { toast.error(formatApiError(e)); }
   };
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    const loadLogs = async () => {
+      try {
+        const { data } = await api.get("/ingest/log", { params: { limit: 50 } });
+        setLogs(data);
+      } catch {}
+    };
+    loadLogs();
+    const iv = setInterval(loadLogs, 3000);
+    return () => clearInterval(iv);
+  }, []);
 
   const toggleSim = async () => {
     setLoading(true);
@@ -146,6 +159,41 @@ export default function Ingestion() {
             <div className="col-span-3 text-[#5A6573]">{d.id.slice(0, 8)}…</div>
             <div className="col-span-4 text-[#00E5FF]">{d.external_id || "(not set)"}</div>
           </div>
+        ))}
+      </div>
+
+      {/* Live activity */}
+      <div className="scada-panel" data-testid="ingest-activity">
+        <div className="px-4 py-3 border-b border-[#2C3238] flex items-center gap-2 scada-label">
+          <Radio size={12} className="text-[#00E676] animate-pulse" /> LIVE INGEST ACTIVITY (last 50, auto-refresh 3s)
+        </div>
+        <div className="grid grid-cols-12 px-4 py-2 scada-label border-b border-[#2C3238]">
+          <div className="col-span-2">TIME</div>
+          <div className="col-span-1">STATUS</div>
+          <div className="col-span-1">IP</div>
+          <div className="col-span-2">CONTENT-TYPE</div>
+          <div className="col-span-1">ACCEPTED</div>
+          <div className="col-span-1">ERRORS</div>
+          <div className="col-span-4">BODY</div>
+        </div>
+        {logs.length === 0 && (
+          <div className="px-4 py-10 text-center text-[#5A6573] font-mono-metric text-sm">
+            Waiting for gateway to POST… endpoint URL is above.
+          </div>
+        )}
+        {logs.map((l) => (
+          <details key={l.id} className="border-b border-[#2C3238]/60">
+            <summary className="grid grid-cols-12 px-4 py-2 text-xs font-mono-metric cursor-pointer hover:bg-[#1E2226]/40">
+              <div className="col-span-2 text-[#9BA4B5]">{new Date(l.ts).toLocaleTimeString()}</div>
+              <div className="col-span-1 uppercase" style={{ color: l.status === 200 ? "#00E676" : l.status === 401 ? "#FFB300" : "#FF3B30" }}>{l.status}</div>
+              <div className="col-span-1 text-[#9BA4B5] truncate">{l.ip || "—"}</div>
+              <div className="col-span-2 text-[#9BA4B5] truncate">{l.content_type || "—"}</div>
+              <div className="col-span-1 text-[#00E676]">{l.accepted || 0}</div>
+              <div className="col-span-1" style={{ color: l.errors ? "#FFB300" : "#5A6573" }}>{l.errors || 0}</div>
+              <div className="col-span-4 text-[#5A6573] truncate">{l.note} · {l.raw_body?.slice(0, 60)}</div>
+            </summary>
+            <pre className="text-[10px] px-4 py-2 bg-[#0B0D0F] text-[#9BA4B5] font-mono-metric overflow-x-auto whitespace-pre-wrap break-all">{l.raw_body || "(empty)"}</pre>
+          </details>
         ))}
       </div>
     </div>

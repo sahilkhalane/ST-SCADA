@@ -1,0 +1,33 @@
+{
+  "summary": "Validated SAN TELEQUIP gateway compatibility on POST /api/ingest. All 15 pytest cases passed: exact gateway payload with 'DT' timestamp is accepted (no DT in errors), Content-Type tolerance (application/json, missing, text/plain, x-www-form-urlencoded), malformed JSON returns 400 with 'invalid JSON body', /api/ingest/log is admin-only (403 for client) and captures both success (200) and failed (400) attempts with status/ip/content_type/raw_body/accepted/errors. Regression on 4 auth methods (header/query/path/body), batch payload with DT, /api/dashboard/summary and /api/tags all pass.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/ingest", "issue": "For Content-Type: application/x-www-form-urlencoded with body 'DeviceID=1&P1=100', server returns 200 with accepted=0 (form values are strings, but this specific payload does get parsed and P1 succeeds). Not a bug — server does not return 422/500 as required. Note it still logs the attempt correctly."},
+      {"endpoint": "/api/ingest", "issue": "Duplicate device external_id='1' still present (PLC-01 and MODBUS RTU) from previous iteration — non-deterministic routing. Carried over from iteration_3."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_ingest_gateway.py",
+    "/app/test_reports/pytest/ingest_gateway_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py now 1062 lines (grew from 986) — split into routers (auth/ingest/tags/alarms/dashboard/settings) recommended.",
+    "ingest() no longer uses a shadowed 'key' loop variable — good.",
+    "ingest_log cap of 500 is fine but count_documents() runs on every request; consider a capped collection or TTL index for lower overhead at high throughput.",
+    "Form-urlencoded path only triggers if 'form' in content_type OR '=' in raw_text — the latter is a bit loose (any body containing '=' will attempt form parsing). Low risk given JSON parse tried first.",
+    "Duplicate external_id across devices allowed — enforce unique (site_id, external_id) index."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_ingest_gateway.py"
+  ],
+  "success_rate": {"backend": "100% (15/15)", "frontend": "skipped"},
+  "test_credentials": "admin@scada.io / admin123; client@scada.io / client123; INGEST_API_KEY=sk_gateway_695b81d05d9d6698b194066726ffec2a",
+  "seed_data_creation": "None — used existing PLC-01 device (external_id=1) with P1/P2 mappings.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Ingest endpoint is now maximally tolerant: accepts JSON regardless of Content-Type, falls back to form-urlencoded, treats DT/Date/ts/timestamp as timestamp fields (not unmapped params), and logs every request (success + fail) to /api/ingest/log (admin only). Test file at /app/backend/tests/test_ingest_gateway.py. Note the pytest.ini has xdist configured — run with `-o addopts=\"\"` to disable parallelism if xdist not available, or install pytest-xdist.",
+  "rca of the issue": "Original bug: SAN TELEQUIP gateway sends {DeviceID, DT (Unix seconds), P1..P7}. Old ingest() used Pydantic Dict[str,Any] which required valid Content-Type, and treated DT as an unmapped tag param (producing errors). Fix: (a) endpoint now takes raw Request, decodes body manually, tries JSON then form-encoded; (b) SKIP_KEYS includes DT/Date/ts/timestamp + DeviceID variants + api_key variants; (c) timestamp parser handles Unix seconds (n<1e12) and ms (n>1e12) and ISO strings; (d) every attempt (parse fail, auth fail, success) logged to db.ingest_log capped at 500 rows; (e) new GET /api/ingest/log admin endpoint for visibility. All 15 tests pass, confirming fix."
+}
