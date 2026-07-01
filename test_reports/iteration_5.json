@@ -1,0 +1,34 @@
+{
+  "summary": "Validated the new no-auth POST /api/log gateway endpoint end-to-end. All 16 pytest cases passed (16/16, 100%): raw JSON with NO Content-Type/NO auth is accepted (accepted>=1, DT not reported as unmapped); Content-Type application/json and text/plain both work; batch payload with readings[] is accepted; malformed JSON body 'garbage' returns 400 with 'invalid JSON body'; unknown DeviceID 'ZZZ' returns 200 with errors containing 'device not registered'. Legacy /api/ingest and /api/ingest/{key} paths both work with no auth. GET /api/ingest/info returns endpoint='/api/log', auth_required=false, and no api_key field. GET /api/ingest/log admin-only (403 for client, captures raw_body of recent /api/log posts). Regressions passed: dashboard summary, tags list, login, /auth/me (401 without token, 200 with token).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/log", "issue": "Legacy /api/ingest and /api/ingest/{key} still exposed publicly without auth — intentional per requirements, but worth documenting as deprecated to reduce surface area."},
+      {"endpoint": "/api/settings", "issue": "GET /api/settings still returns 'ingest_api_key_set' field derived from INGEST_API_KEY env var — cosmetic leftover; harmless but no longer meaningful since auth was removed."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_ingest_log.py",
+    "/app/test_reports/pytest/ingest_log_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is now 1041 lines — should still be split into routers (auth/ingest/tags/alarms/dashboard/settings) for maintainability.",
+    "GET /api/settings still leaks 'ingest_api_key_set' from env — dead field after API-key removal; drop it or the INGEST_API_KEY env var reference entirely.",
+    "ingest_log capped via count_documents() + delete on every request — replace with capped collection or TTL index at high throughput.",
+    "Form-urlencoded fallback triggers if '=' in raw_text — permissive; acceptable since JSON parse is tried first, but note the behaviour.",
+    "Legacy /api/ingest and /api/ingest/{key} are now anonymous public endpoints; consider a 308 redirect to /api/log or marking them deprecated in ingest_info response.",
+    "Duplicate external_id='1' across devices still allowed — enforce unique (site_id, external_id) index to avoid non-deterministic device match in ingest()."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_ingest_log.py"
+  ],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "skipped"},
+  "test_credentials": "admin@scada.io / admin123; client@scada.io / client123",
+  "seed_data_creation": "None — used existing demo device external_id='1' with tags P1..P7.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "POST /api/log is the new primary gateway endpoint — anonymous, JSON body, accepts any/no Content-Type, DT/Date/ts/timestamp treated as timestamp (Unix seconds or ms or ISO), skips DeviceID variants and remaining api_key keys. /api/ingest and /api/ingest/{key} are kept as aliases (no auth). /api/ingest/info now returns auth_required=false and endpoint='/api/log'. /api/ingest/log remains admin-only and captures every POST attempt (raw_body up to 2000 chars). Test file: /app/backend/tests/test_ingest_log.py — run with `pytest -o addopts=\"\" /app/backend/tests/test_ingest_log.py`.",
+  "rca of the issue": "No new bug. The change removed API-key auth from /api/ingest and added /api/log + /api/ingest/{key} as identical routes on the same handler. Verified: handler reads raw body, tries JSON→BOM-stripped JSON→form-urlencoded, timestamps parsed from DT/Date/ts/timestamp, SKIP_KEYS include DeviceID variants + timestamp keys + api_key keys (residual — safe to leave), each attempt logged to db.ingest_log (capped at 500 rows). /api/ingest/info correctly reports endpoint='/api/log' and auth_required=false with no api_key field."
+}

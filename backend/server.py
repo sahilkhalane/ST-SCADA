@@ -868,17 +868,17 @@ async def _apply_reading(tag: dict, raw_value: float, ts: datetime) -> dict:
     return {"tag_id": tag["id"], "value": eng_val, "status": status}
 
 
+@api.post("/log")
 @api.post("/ingest")
 @api.post("/ingest/{key}")
 async def ingest(request: Request, key: Optional[str] = None,
                   api_key: Optional[str] = Query(None)):
-    """Gateway ingestion endpoint — accepts anything, decodes flexibly.
-    Auth (any of these works):
-      1. Header:  X-API-Key: <key>
-      2. Query:   ?api_key=<key>
-      3. Path:    /api/ingest/<key>
-      4. Body:    include "api_key" | "ApiKey" | "apiKey" in JSON
-    Timestamp fields recognized: "timestamp", "DT", "Date", "ts" (Unix seconds/ms or ISO string).
+    """Gateway ingestion endpoint. Public — no auth required.
+    Just POST your JSON payload here.
+    Payload examples:
+      Single: {"DeviceID":"1","P1":"1305","P2":"2004",...}
+      Batch:  {"readings":[{"DeviceID":"1","P1":"1305",...}, ...]}
+    Optional timestamp: use "timestamp" (ISO) or "DT"/"Date"/"ts" (Unix seconds/ms).
     """
     import json as _json
     raw_body = await request.body()
@@ -886,19 +886,16 @@ async def ingest(request: Request, key: Optional[str] = None,
     content_type = request.headers.get("content-type", "")
     client_ip = request.client.host if request.client else ""
 
-    # Parse body — try JSON first, fall back to form-urlencoded, then be forgiving
     payload: Dict[str, Any] = {}
     parse_error: Optional[str] = None
     if raw_text.strip():
         try:
             payload = _json.loads(raw_text)
         except Exception:
-            # Try to recover common gateway quirks: trailing commas, single quotes, unquoted keys
             cleaned = raw_text.strip().lstrip("\ufeff")
             try:
                 payload = _json.loads(cleaned)
             except Exception:
-                # Try form-encoded
                 if "form" in content_type or "=" in raw_text:
                     try:
                         from urllib.parse import parse_qs
@@ -922,7 +919,6 @@ async def ingest(request: Request, key: Optional[str] = None,
                 "errors": err_count,
                 "raw_body": raw_text[:2000],
             })
-            # keep last 500
             count = await db.ingest_log.count_documents({})
             if count > 500:
                 oldest = await db.ingest_log.find({}, {"_id": 1}).sort("ts", 1).to_list(count - 500)
@@ -934,21 +930,6 @@ async def ingest(request: Request, key: Optional[str] = None,
     if parse_error:
         await _log_activity(400, parse_error)
         raise HTTPException(status_code=400, detail=parse_error)
-
-    provided = (
-        request.headers.get("X-API-Key")
-        or request.headers.get("x-api-key")
-        or api_key
-        or key
-        or (payload.get("api_key") if isinstance(payload, dict) else None)
-        or (payload.get("ApiKey") if isinstance(payload, dict) else None)
-        or (payload.get("apiKey") if isinstance(payload, dict) else None)
-        or ""
-    )
-    expected = os.environ.get("INGEST_API_KEY", "")
-    if not expected or provided != expected:
-        await _log_activity(401, "Invalid API key")
-        raise HTTPException(status_code=401, detail="Invalid API key")
 
     records = payload.get("readings") if isinstance(payload.get("readings"), list) else [payload]
     results = []
@@ -967,14 +948,13 @@ async def ingest(request: Request, key: Optional[str] = None,
             continue
         await db.devices.update_one({"id": device["id"]}, {"$set": {"status": "online"}})
 
-        # Timestamp: try multiple fields, support Unix seconds/ms and ISO
         ts_raw = rec.get("timestamp") or rec.get("DT") or rec.get("Date") or rec.get("ts")
         ts = now_utc()
         if ts_raw:
             try:
                 if isinstance(ts_raw, (int, float)):
                     n = float(ts_raw)
-                    if n > 1e12: n = n / 1000.0   # ms → s
+                    if n > 1e12: n = n / 1000.0
                     ts = datetime.fromtimestamp(n, tz=timezone.utc)
                 elif isinstance(ts_raw, str) and ts_raw.strip().lstrip("-").isdigit():
                     n = float(ts_raw)
@@ -1036,10 +1016,9 @@ async def ingest_info(user: dict = Depends(require_admin)):
     """Return helpful info for configuring the gateway."""
     devices = await db.devices.find({}, {"_id": 0}).to_list(500)
     return {
-        "endpoint": "/api/ingest",
+        "endpoint": "/api/log",
         "method": "POST",
-        "auth_header": "X-API-Key",
-        "api_key": os.environ.get("INGEST_API_KEY", ""),
+        "auth_required": False,
         "example_payload": {"DeviceID": "1", "P1": "1305", "P2": "2004", "P3": "1840"},
         "devices": [{"id": d["id"], "name": d["name"], "external_id": d.get("external_id", "")} for d in devices],
     }
