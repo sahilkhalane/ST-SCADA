@@ -34,10 +34,19 @@ export default function Ingestion() {
   if (!info || !settings) return <div className="text-[#9BA4B5] font-mono-metric">LOADING…</div>;
 
   const url = `${BACKEND}${info.endpoint}`;
+  const urlWithQuery = `${url}?api_key=${info.api_key}`;
+  const urlWithPath = `${url}/${info.api_key}`;
   const curl = `curl -X POST '${url}' \\
   -H 'X-API-Key: ${info.api_key}' \\
   -H 'Content-Type: application/json' \\
   -d '${JSON.stringify(info.example_payload)}'`;
+  const curlQuery = `curl -X POST '${urlWithQuery}' \\
+  -H 'Content-Type: application/json' \\
+  -d '${JSON.stringify(info.example_payload)}'`;
+  const bodyPayload = { api_key: info.api_key, ...info.example_payload };
+  const curlBody = `curl -X POST '${url}' \\
+  -H 'Content-Type: application/json' \\
+  -d '${JSON.stringify(bodyPayload)}'`;
 
   return (
     <div className="space-y-6">
@@ -85,9 +94,31 @@ export default function Ingestion() {
         </div>
 
         <div>
-          <div className="scada-label mb-1">CURL EXAMPLE</div>
+          <div className="scada-label mb-1">CURL — OPTION 1 · HEADER AUTH</div>
           <pre className="border border-[#2C3238] bg-[#0B0D0F] p-3 text-[11px] font-mono-metric text-[#E3E8EE] overflow-x-auto">{curl}</pre>
-          <button onClick={() => copy(curl)} className="mt-1 border border-[#2C3238] text-[#9BA4B5] hover:text-[#E3E8EE] hover:border-[#E3E8EE] px-3 py-1 font-mono-metric uppercase tracking-wider text-[10px] flex items-center gap-1"><Copy size={10} /> Copy cURL</button>
+          <button onClick={() => copy(curl)} className="mt-1 border border-[#2C3238] text-[#9BA4B5] hover:text-[#E3E8EE] hover:border-[#E3E8EE] px-3 py-1 font-mono-metric uppercase tracking-wider text-[10px] flex items-center gap-1"><Copy size={10} /> Copy</button>
+        </div>
+
+        <div>
+          <div className="scada-label mb-1">CURL — OPTION 2 · QUERY PARAM (no custom header needed)</div>
+          <pre className="border border-[#2C3238] bg-[#0B0D0F] p-3 text-[11px] font-mono-metric text-[#E3E8EE] overflow-x-auto">{curlQuery}</pre>
+          <button onClick={() => copy(curlQuery)} className="mt-1 border border-[#2C3238] text-[#9BA4B5] hover:text-[#E3E8EE] hover:border-[#E3E8EE] px-3 py-1 font-mono-metric uppercase tracking-wider text-[10px] flex items-center gap-1"><Copy size={10} /> Copy</button>
+          <div className="mt-1 text-[10px] text-[#5A6573] font-mono-metric">URL: {urlWithQuery}</div>
+        </div>
+
+        <div>
+          <div className="scada-label mb-1">CURL — OPTION 3 · API KEY IN BODY (simplest for restricted gateways)</div>
+          <pre className="border border-[#2C3238] bg-[#0B0D0F] p-3 text-[11px] font-mono-metric text-[#E3E8EE] overflow-x-auto">{curlBody}</pre>
+          <button onClick={() => copy(curlBody)} className="mt-1 border border-[#2C3238] text-[#9BA4B5] hover:text-[#E3E8EE] hover:border-[#E3E8EE] px-3 py-1 font-mono-metric uppercase tracking-wider text-[10px] flex items-center gap-1"><Copy size={10} /> Copy</button>
+          <div className="mt-1 text-[10px] text-[#5A6573] font-mono-metric">Just add <span className="text-[#00E5FF]">"api_key": "..."</span> alongside DeviceID in the JSON body.</div>
+        </div>
+
+        <div>
+          <div className="scada-label mb-1">OPTION 4 · PATH-BASED URL (POST to this URL, no auth config at all)</div>
+          <div className="flex">
+            <input readOnly value={urlWithPath} className="flex-1 border bg-[#0B0D0F] px-3 py-2 text-xs font-mono-metric" />
+            <button onClick={() => copy(urlWithPath)} className="border border-l-0 border-[#2C3238] px-3 hover:text-[#00E5FF]"><Copy size={12} /></button>
+          </div>
         </div>
 
         <div>

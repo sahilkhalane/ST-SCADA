@@ -869,17 +869,32 @@ async def _apply_reading(tag: dict, raw_value: float, ts: datetime) -> dict:
 
 
 @api.post("/ingest")
-async def ingest(payload: Dict[str, Any], request: Request):
+@api.post("/ingest/{key}")
+async def ingest(payload: Dict[str, Any], request: Request, key: Optional[str] = None,
+                  api_key: Optional[str] = Query(None)):
     """Gateway ingestion endpoint.
-    Auth: X-API-Key header must match INGEST_API_KEY env var.
+    Auth (any of these works — pick the easiest for your gateway):
+      1. Header:  X-API-Key: <key>
+      2. Query:   /api/ingest?api_key=<key>
+      3. Path:    /api/ingest/<key>
+      4. Body:    include "api_key" or "ApiKey" in the JSON payload
     Payload examples:
       Single: {"DeviceID":"1","P1":"1305","P2":"2004",...}
       Batch:  {"readings":[{"DeviceID":"1","P1":"1305",...}, ...]}
     Optional "timestamp" ISO string per record.
     """
-    api_key = request.headers.get("X-API-Key", "")
+    provided = (
+        request.headers.get("X-API-Key")
+        or request.headers.get("x-api-key")
+        or api_key
+        or key
+        or (payload.get("api_key") if isinstance(payload, dict) else None)
+        or (payload.get("ApiKey") if isinstance(payload, dict) else None)
+        or (payload.get("apiKey") if isinstance(payload, dict) else None)
+        or ""
+    )
     expected = os.environ.get("INGEST_API_KEY", "")
-    if not expected or api_key != expected:
+    if not expected or provided != expected:
         raise HTTPException(status_code=401, detail="Invalid API key")
 
     records = payload.get("readings") if isinstance(payload.get("readings"), list) else [payload]
@@ -908,7 +923,7 @@ async def ingest(payload: Dict[str, Any], request: Request):
         by_param = {t.get("param_name"): t for t in tags if t.get("param_name")}
 
         for key, raw in rec.items():
-            if key in ("DeviceID", "deviceId", "device_id", "timestamp"):
+            if key in ("DeviceID", "deviceId", "device_id", "timestamp", "api_key", "ApiKey", "apiKey"):
                 continue
             tag = by_param.get(key)
             if not tag:

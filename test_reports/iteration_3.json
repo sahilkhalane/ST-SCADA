@@ -1,0 +1,27 @@
+{
+  "summary": "Validated flexible ingest auth on POST /api/ingest — key acceptable via header (X-API-Key / x-api-key), query (?api_key=), body (api_key/ApiKey/apiKey), and path (/ingest/{key}). All 14 pytest cases passed including 4 wrong-key 401 checks, batch payload with body api_key, and regression on /api/dashboard/summary and /api/tags.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/ingest", "issue": "Two devices exist with external_id='1' (PLC-01 and MODBUS RTU). Because ingest uses find_one({external_id}), routing between duplicate devices is non-deterministic. Not in test scope but should be reviewed — enforce uniqueness of external_id per site (or globally)."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_ingest_auth.py",
+    "/app/test_reports/pytest/ingest_auth_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py is 986 lines — consider splitting into routers (auth, ingest, tags, alarms, dashboard, settings) for maintainability.",
+    "Inside ingest() the inner loop reuses variable name 'key' (line 925) which shadows the outer path-param 'key'. Cosmetic but risky if code is refactored.",
+    "Duplicate device external_id allowed — add unique index on (site_id, external_id) or enforce at validation."
+  ],
+  "updated_files": ["/app/backend/tests/test_ingest_auth.py"],
+  "success_rate": {"backend": "100% (14/14)", "frontend": "skipped"},
+  "test_credentials": "admin@scada.io / admin123; INGEST_API_KEY=sk_gateway_695b81d05d9d6698b194066726ffec2a",
+  "seed_data_creation": "None — used existing PLC-01 device (external_id=1) with mapped params P1/P2/P3.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Ingest endpoint accepts key via 4 methods (header/query/body/path). Regression tests for dashboard and tags are in the same file. Use REACT_APP_BACKEND_URL and INGEST_API_KEY from backend/.env. Note existing duplicate external_id='1' in devices collection."
+}
