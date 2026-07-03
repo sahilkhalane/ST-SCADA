@@ -931,7 +931,13 @@ async def ingest(request: Request, key: Optional[str] = None,
         await _log_activity(400, parse_error)
         raise HTTPException(status_code=400, detail=parse_error)
 
-    records = payload.get("readings") if isinstance(payload.get("readings"), list) else [payload]
+    # Normalize records: allow readings as list, as dict (single-wrapped), or bare object
+    if isinstance(payload.get("readings"), list):
+        records = payload["readings"]
+    elif isinstance(payload.get("readings"), dict):
+        records = [payload["readings"]]
+    else:
+        records = [payload]
     results = []
     errors = []
     for rec in records:
@@ -951,18 +957,35 @@ async def ingest(request: Request, key: Optional[str] = None,
         ts_raw = rec.get("timestamp") or rec.get("DT") or rec.get("Date") or rec.get("ts")
         ts = now_utc()
         if ts_raw:
+            parsed_ok = False
             try:
                 if isinstance(ts_raw, (int, float)):
                     n = float(ts_raw)
                     if n > 1e12: n = n / 1000.0
-                    ts = datetime.fromtimestamp(n, tz=timezone.utc)
+                    ts = datetime.fromtimestamp(n, tz=timezone.utc); parsed_ok = True
                 elif isinstance(ts_raw, str) and ts_raw.strip().lstrip("-").isdigit():
                     n = float(ts_raw)
                     if n > 1e12: n = n / 1000.0
-                    ts = datetime.fromtimestamp(n, tz=timezone.utc)
+                    ts = datetime.fromtimestamp(n, tz=timezone.utc); parsed_ok = True
                 else:
                     ts = datetime.fromisoformat(str(ts_raw).replace("Z", "+00:00"))
+                    if ts.tzinfo is None: ts = ts.replace(tzinfo=timezone.utc)
+                    parsed_ok = True
             except Exception:
+                pass
+            if not parsed_ok:
+                # Try common gateway date formats
+                for fmt in ("%d/%m/%Y %H:%M:%S", "%m/%d/%Y %H:%M:%S",
+                            "%Y-%m-%d %H:%M:%S", "%d-%m-%Y %H:%M:%S",
+                            "%Y/%m/%d %H:%M:%S", "%d/%m/%Y %H:%M",
+                            "%d %b %Y %H:%M:%S", "%d %B %Y %H:%M:%S"):
+                    try:
+                        ts = datetime.strptime(str(ts_raw).strip(), fmt).replace(tzinfo=timezone.utc)
+                        parsed_ok = True
+                        break
+                    except Exception:
+                        continue
+            if not parsed_ok:
                 ts = now_utc()
 
         tags = await db.tags.find({"device_id": device["id"]}, {"_id": 0}).to_list(500)
