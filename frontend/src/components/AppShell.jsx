@@ -6,7 +6,8 @@ import {
   Users as UsersIcon, Building2, LogOut, FileBarChart2, Radio, Antenna
 } from "lucide-react";
 
-const adminNav = [
+// Super Admin: everything
+const superAdminNav = [
   { to: "/dashboard", label: "Overview", icon: Activity, testId: "nav-dashboard" },
   { to: "/mimics", label: "Mimics", icon: Map, testId: "nav-mimics" },
   { to: "/alarms", label: "Alarms", icon: Bell, testId: "nav-alarms" },
@@ -19,6 +20,18 @@ const adminNav = [
   { to: "/users", label: "Users", icon: UsersIcon, testId: "nav-users" },
 ];
 
+// Plant Admin: config within their sites, no user management
+const plantAdminNav = [
+  { to: "/dashboard", label: "Overview", icon: Activity, testId: "nav-dashboard" },
+  { to: "/mimics", label: "Mimics", icon: Map, testId: "nav-mimics" },
+  { to: "/alarms", label: "Alarms", icon: Bell, testId: "nav-alarms" },
+  { to: "/trends", label: "Trends", icon: LineChart, testId: "nav-trends" },
+  { to: "/reports", label: "Reports", icon: FileBarChart2, testId: "nav-reports" },
+  { to: "/devices", label: "Devices", icon: Cpu, testId: "nav-devices" },
+  { to: "/tags", label: "Tags", icon: TagIcon, testId: "nav-tags" },
+  { to: "/ingestion", label: "Ingestion", icon: Antenna, testId: "nav-ingestion" },
+];
+
 const clientNav = [
   { to: "/dashboard", label: "Overview", icon: Activity, testId: "nav-dashboard" },
   { to: "/mimics", label: "Mimics", icon: Map, testId: "nav-mimics" },
@@ -27,23 +40,24 @@ const clientNav = [
   { to: "/reports", label: "Reports", icon: FileBarChart2, testId: "nav-reports" },
 ];
 
+const ROLE_LABEL = { super_admin: "SUPER ADMIN", plant_admin: "PLANT ADMIN", client: "CLIENT", admin: "SUPER ADMIN" };
+
 export default function AppShell({ children }) {
   const { user, logout } = useAuth();
   const nav = useNavigate();
-  const items = user?.role === "admin" ? adminNav : clientNav;
+  const items = user?.role === "super_admin" || user?.role === "admin"
+    ? superAdminNav
+    : user?.role === "plant_admin" ? plantAdminNav : clientNav;
 
   const handleLogout = async () => { await logout(); nav("/login"); };
 
   return (
     <div className="min-h-screen flex bg-[#0B0D0F] text-[#E3E8EE]">
-      {/* Sidebar */}
       <aside className="w-60 border-r border-[#2C3238] bg-[#0B0D0F] flex flex-col sticky top-0 h-screen shrink-0" data-testid="sidebar">
         <div className="h-14 flex items-center px-4 border-b border-[#2C3238] gap-3">
-          <img src="/images/st-logo.png" className="text-[#00E5FF]" height="40" width="80" alt="ST-Scada Logo"></img>   
-          {/* <Radio className="text-[#00E5FF]" size={22} /> */}
+          <Radio className="text-[#00E5FF]" size={22} />
           <div>
-            <div className="font-heading font-black text-base leading-none">ST<span className="text-[#00E5FF]">.SCADA</span></div>
-            
+            <div className="font-heading font-black text-base leading-none">NEXUS<span className="text-[#00E5FF]">.SCADA</span></div>
             <div className="scada-label leading-none mt-1">v1.0 // industrial</div>
           </div>
         </div>
@@ -72,7 +86,7 @@ export default function AppShell({ children }) {
             <div className="scada-label">Operator</div>
             <div className="text-[#E3E8EE] truncate" data-testid="user-name">{user?.name}</div>
             <div className="text-[#9BA4B5] text-[10px]">{user?.email}</div>
-            <div className="text-[#00E5FF] text-[10px] uppercase tracking-widest mt-1">{user?.role}</div>
+            <div className="text-[#00E5FF] text-[10px] uppercase tracking-widest mt-1">{ROLE_LABEL[user?.role] || user?.role}</div>
           </div>
           <button
             data-testid="logout-btn"
@@ -84,7 +98,6 @@ export default function AppShell({ children }) {
         </div>
       </aside>
 
-      {/* Main */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="h-14 border-b border-[#2C3238] flex items-center justify-between px-6 sticky top-0 z-40 bg-[#0B0D0F]/95 backdrop-blur" data-testid="topbar">
           <div className="flex items-center gap-3">

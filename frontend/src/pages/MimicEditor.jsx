@@ -3,7 +3,6 @@ import { useParams, Link } from "react-router-dom";
 import { api, formatApiError } from "../lib/api";
 import { ArrowLeft, Save, Trash2, Plus, Gauge, Activity, Lightbulb, BarChart3, Image as ImageIcon, Eye } from "lucide-react";
 import { toast } from "sonner";
-
 const WIDGET_KINDS = [
   { kind: "value", label: "Value Box", icon: Activity },
   { kind: "gauge", label: "Gauge", icon: Gauge },
@@ -16,9 +15,11 @@ function statusColor(s) {
 }
 
 export function MimicWidget({ w, tag, onClick, selected }) {
-  const color = tag ? statusColor(tag.current_status) : "#5A6573";
+  const color = w.color || (tag ? statusColor(tag.current_status) : "#5A6573");
   const value = tag?.tag_type === "digital" ? (tag.current_value >= 0.5 ? "ON" : "OFF") : tag?.current_value?.toFixed?.(2);
   const label = w.label || tag?.name || "—";
+  const scale = w.size || 1;
+  const fontLg = 18 * scale; const fontMd = 12 * scale; const fontSm = 10 * scale;
 
   let content = null;
   if (w.kind === "indicator") {
@@ -73,7 +74,7 @@ export function MimicWidget({ w, tag, onClick, selected }) {
     <div
       onClick={onClick}
       className={`absolute bg-[#1E2226] border ${selected ? "border-[#00E5FF]" : "border-[#2C3238]"} hover:border-[#00E5FF] cursor-move`}
-      style={{ left: w.x, top: w.y }}
+      style={{ left: w.x, top: w.y, transform: `scale(${scale})`, transformOrigin: "top left" }}
       data-testid={`widget-${w.id}`}
     >
       {content}
@@ -111,6 +112,7 @@ export default function MimicEditor() {
       kind,
       tag_id: tags[0]?.id || "",
       x: 40, y: 40, label: "",
+      size: 1, color: "",
     };
     setMimic({ ...mimic, widgets: [...(mimic.widgets || []), newW] });
     setSelected(newW.id);
@@ -145,6 +147,7 @@ export default function MimicEditor() {
     try {
       await api.put(`/mimics/${id}`, {
         site_id: mimic.site_id, name: mimic.name, background_url: mimic.background_url, widgets: mimic.widgets,
+        bg_opacity: mimic.bg_opacity ?? 0.55,
       });
       toast.success("Mimic saved");
     } catch (e) { toast.error(formatApiError(e)); }
@@ -196,6 +199,33 @@ export default function MimicEditor() {
               onChange={(e) => setMimic({ ...mimic, background_url: e.target.value })}
               className="w-full border bg-[#0B0D0F] px-2 py-1.5 text-[10px] font-mono-metric"
             />
+            <label className="mt-2 block cursor-pointer">
+              <input type="file" accept="image/*" className="hidden" data-testid="mimic-image-upload" onChange={async (e) => {
+                const file = e.target.files?.[0]; if (!file) return;
+                if (file.size > 4 * 1024 * 1024) { toast.error("Image > 4MB"); return; }
+                const reader = new FileReader();
+                reader.onload = async () => {
+                  try {
+                    const { data } = await api.post("/upload/image", { data_url: reader.result });
+                    setMimic((m) => ({ ...m, background_url: data.url }));
+                    toast.success("Image uploaded");
+                  } catch (err) { toast.error(formatApiError(err)); }
+                };
+                reader.readAsDataURL(file);
+              }} />
+              <div className="w-full border border-[#2C3238] hover:border-[#00E5FF] hover:text-[#00E5FF] text-[#9BA4B5] px-2 py-2 text-center font-mono-metric uppercase text-[10px] tracking-wider">
+                UPLOAD IMAGE
+              </div>
+            </label>
+            {mimic.background_url && (
+              <button type="button" onClick={() => setMimic({ ...mimic, background_url: "" })} className="w-full mt-1 border border-[#2C3238] hover:border-[#FF3B30] hover:text-[#FF3B30] text-[#9BA4B5] px-2 py-1 font-mono-metric uppercase text-[10px] tracking-wider">
+                CLEAR IMAGE
+              </button>
+            )}
+            <div className="scada-label mt-3 mb-1">IMAGE OPACITY</div>
+            <input type="range" min="0.1" max="1" step="0.05" value={mimic.bg_opacity ?? 0.55}
+              onChange={(e) => setMimic({ ...mimic, bg_opacity: parseFloat(e.target.value) })}
+              className="w-full" />
           </div>
         </div>
 
@@ -209,7 +239,7 @@ export default function MimicEditor() {
             style={{
               height: "70vh",
               background: mimic.background_url
-                ? `linear-gradient(rgba(11,13,15,0.85), rgba(11,13,15,0.85)), url(${mimic.background_url}) center/cover`
+                ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${mimic.background_url}) center/cover`
                 : "#0B0D0F",
             }}
           >
@@ -253,6 +283,23 @@ export default function MimicEditor() {
                 <div>
                   <div className="scada-label mb-1">Y</div>
                   <input type="number" value={Math.round(selectedW.y)} onChange={(e) => updateWidget(selectedW.id, { y: parseInt(e.target.value) || 0 })} className="w-full border bg-[#0B0D0F] px-2 py-1.5 text-[10px] font-mono-metric" />
+                </div>
+              </div>
+              <div>
+                <div className="scada-label mb-1">SIZE ({(selectedW.size || 1).toFixed(2)}×)</div>
+                <input type="range" min="0.5" max="3" step="0.05" value={selectedW.size || 1}
+                  onChange={(e) => updateWidget(selectedW.id, { size: parseFloat(e.target.value) })}
+                  className="w-full" data-testid="widget-size" />
+              </div>
+              <div>
+                <div className="scada-label mb-1">COLOR OVERRIDE</div>
+                <div className="flex gap-1 flex-wrap">
+                  {["", "#00E5FF", "#00E676", "#FFB300", "#FF3B30", "#B388FF", "#FFFFFF"].map(c => (
+                    <button key={c || "auto"} type="button" onClick={() => updateWidget(selectedW.id, { color: c })}
+                      title={c || "Auto (status)"} data-testid={`color-${c || "auto"}`}
+                      className={`w-5 h-5 border ${selectedW.color === c ? "border-[#00E5FF]" : "border-[#2C3238]"}`}
+                      style={{ background: c || "transparent", backgroundImage: c ? undefined : "linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%),linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%)", backgroundSize: "6px 6px" }} />
+                  ))}
                 </div>
               </div>
               <button data-testid={`remove-widget-${selectedW.id}`} onClick={() => removeWidget(selectedW.id)} className="w-full border border-[#FF3B30] text-[#FF3B30] hover:bg-[#FF3B30]/10 px-2 py-1.5 font-mono-metric uppercase tracking-wider text-[10px] flex items-center justify-center gap-1">

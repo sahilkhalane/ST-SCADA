@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { Bell, Check, AlertTriangle, AlertCircle } from "lucide-react";
+import SiteSelector, { useSiteSelector } from "../components/SiteSelector";
 import { toast } from "sonner";
 
 const SEVS = { critical: { color: "#FF3B30", icon: AlertCircle }, warning: { color: "#FFB300", icon: AlertTriangle } };
 
 export default function Alarms() {
+  const { sites, siteId, setSiteId } = useSiteSelector();
   const [alarms, setAlarms] = useState([]);
   const [filter, setFilter] = useState("active");
 
   const load = async () => {
+    if (!siteId) return;
     try {
-      const { data } = await api.get("/alarms", { params: { active_only: filter === "active" } });
+      const { data } = await api.get("/alarms", { params: { active_only: filter === "active", site_id: siteId } });
       setAlarms(data);
     } catch {}
   };
@@ -20,7 +23,7 @@ export default function Alarms() {
     load();
     const iv = setInterval(load, 3000);
     return () => clearInterval(iv);
-  }, [filter]);
+  }, [filter, siteId]);
 
   const ack = async (id) => {
     try {
@@ -39,7 +42,8 @@ export default function Alarms() {
           <div className="scada-label">ALARM MANAGEMENT</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Alarms</h1>
         </div>
-        <div className="flex gap-1" data-testid="alarm-filters">
+        <div className="flex gap-2 items-center" data-testid="alarm-filters">
+          <SiteSelector sites={sites} siteId={siteId} setSiteId={setSiteId} />
           {["active", "all"].map((f) => (
             <button
               key={f}

@@ -58,7 +58,7 @@ export default function MimicViewer() {
         style={{
           height: "75vh",
           background: mimic.background_url
-            ? `linear-gradient(rgba(11,13,15,0.85), rgba(11,13,15,0.85)), url(${mimic.background_url}) center/cover`
+            ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${mimic.background_url}) center/cover`
             : "#0B0D0F",
         }}
       >

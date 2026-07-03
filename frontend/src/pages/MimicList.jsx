@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, formatApiError } from "../lib/api";
 import { Modal, Field, inputCls, PrimaryBtn, GhostBtn, DangerBtn } from "../components/DataTable";
+import SiteSelector, { useSiteSelector } from "../components/SiteSelector";
 import { useAuth } from "../context/AuthContext";
 import { Map, Pencil, Eye } from "lucide-react";
 import { toast } from "sonner";
@@ -10,18 +11,15 @@ const empty = { site_id: "", name: "", background_url: "", widgets: [] };
 
 export default function MimicList() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = ["super_admin", "plant_admin", "admin"].includes(user?.role);
   const nav = useNavigate();
+  const { sites, siteId, setSiteId } = useSiteSelector();
   const [rows, setRows] = useState([]);
-  const [sites, setSites] = useState([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(empty);
 
-  const load = () => api.get("/mimics").then(({ data }) => setRows(data));
-  useEffect(() => {
-    load();
-    api.get("/sites").then(({ data }) => setSites(data));
-  }, []);
+  const load = () => siteId && api.get("/mimics", { params: { site_id: siteId } }).then(({ data }) => setRows(data));
+  useEffect(() => { load(); }, [siteId]);
 
   const create = async (e) => {
     e.preventDefault();
@@ -47,7 +45,13 @@ export default function MimicList() {
           <div className="scada-label">PLANT VISUALIZATION</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Mimic Diagrams</h1>
         </div>
-        {isAdmin && <PrimaryBtn data-testid="add-mimic-btn" onClick={() => { setForm({ ...empty, site_id: sites[0]?.id || "" }); setOpen(true); }}>+ Create Mimic</PrimaryBtn>}
+        {isAdmin && (
+          <div className="flex items-center gap-3">
+            <SiteSelector sites={sites} siteId={siteId} setSiteId={setSiteId} />
+            <PrimaryBtn data-testid="add-mimic-btn" onClick={() => { setForm({ ...empty, site_id: siteId || sites[0]?.id || "" }); setOpen(true); }}>+ Create Mimic</PrimaryBtn>
+          </div>
+        )}
+        {!isAdmin && <SiteSelector sites={sites} siteId={siteId} setSiteId={setSiteId} />}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-1">

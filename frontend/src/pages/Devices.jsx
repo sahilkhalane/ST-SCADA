@@ -1,22 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { Modal, Field, inputCls, PrimaryBtn, GhostBtn, DangerBtn, DataTable } from "../components/DataTable";
+import SiteSelector, { useSiteSelector } from "../components/SiteSelector";
 import { toast } from "sonner";
 
 const empty = { site_id: "", name: "", device_type: "PLC", protocol: "Modbus", address: "", status: "online", external_id: "", connector: "none", host: "", port: 502, unit_id: 1, opcua_url: "", poll_interval_ms: 1000 };
 
 export default function Devices() {
+  const { sites, siteId, setSiteId } = useSiteSelector();
   const [rows, setRows] = useState([]);
-  const [sites, setSites] = useState([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(empty);
   const [editId, setEditId] = useState(null);
 
-  const load = () => api.get("/devices").then(({ data }) => setRows(data));
-  useEffect(() => {
-    load();
-    api.get("/sites").then(({ data }) => setSites(data));
-  }, []);
+  const load = () => siteId && api.get("/devices", { params: { site_id: siteId } }).then(({ data }) => setRows(data));
+  useEffect(() => { load(); }, [siteId]);
 
   const save = async (e) => {
     e.preventDefault();
@@ -42,7 +40,10 @@ export default function Devices() {
           <div className="scada-label">FIELD HARDWARE</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Devices</h1>
         </div>
-        <PrimaryBtn data-testid="add-device-btn" onClick={() => { setForm({ ...empty, site_id: sites[0]?.id || "" }); setEditId(null); setOpen(true); }}>+ Add Device</PrimaryBtn>
+        <div className="flex items-center gap-3">
+          <SiteSelector sites={sites} siteId={siteId} setSiteId={setSiteId} />
+          <PrimaryBtn data-testid="add-device-btn" onClick={() => { setForm({ ...empty, site_id: siteId || sites[0]?.id || "" }); setEditId(null); setOpen(true); }}>+ Add Device</PrimaryBtn>
+        </div>
       </div>
 
       <DataTable

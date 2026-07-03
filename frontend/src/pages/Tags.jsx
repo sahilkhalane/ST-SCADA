@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, formatApiError } from "../lib/api";
 import { Modal, Field, inputCls, PrimaryBtn, GhostBtn, DangerBtn, DataTable } from "../components/DataTable";
+import SiteSelector, { useSiteSelector } from "../components/SiteSelector";
 import { toast } from "sonner";
 
 const empty = {
@@ -12,17 +13,18 @@ const empty = {
 };
 
 export default function Tags() {
+  const { sites, siteId, setSiteId } = useSiteSelector();
   const [rows, setRows] = useState([]);
   const [devices, setDevices] = useState([]);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(empty);
   const [editId, setEditId] = useState(null);
 
-  const load = () => api.get("/tags").then(({ data }) => setRows(data));
+  const load = () => siteId && api.get("/tags", { params: { site_id: siteId } }).then(({ data }) => setRows(data));
   useEffect(() => {
     load();
-    api.get("/devices").then(({ data }) => setDevices(data));
-  }, []);
+    if (siteId) api.get("/devices", { params: { site_id: siteId } }).then(({ data }) => setDevices(data));
+  }, [siteId]);
 
   const save = async (e) => {
     e.preventDefault();
@@ -59,7 +61,10 @@ export default function Tags() {
           <div className="scada-label">SENSOR CONFIGURATION</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Tags</h1>
         </div>
-        <PrimaryBtn data-testid="add-tag-btn" onClick={() => { setForm({ ...empty, device_id: devices[0]?.id || "", site_id: devices[0]?.site_id || "" }); setEditId(null); setOpen(true); }}>+ Add Tag</PrimaryBtn>
+        <div className="flex items-center gap-3">
+          <SiteSelector sites={sites} siteId={siteId} setSiteId={setSiteId} />
+          <PrimaryBtn data-testid="add-tag-btn" onClick={() => { setForm({ ...empty, device_id: devices[0]?.id || "", site_id: siteId || devices[0]?.site_id || "" }); setEditId(null); setOpen(true); }}>+ Add Tag</PrimaryBtn>
+        </div>
       </div>
 
       <DataTable

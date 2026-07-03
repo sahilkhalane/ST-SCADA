@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
+import SiteSelector, { useSiteSelector } from "../components/SiteSelector";
 import {
   CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Line, LineChart, Legend
 } from "recharts";
@@ -7,24 +8,26 @@ import {
 const PALETTE = ["#00E5FF", "#FFB300", "#00E676", "#FF3B30", "#B388FF", "#FF7043", "#26C6DA", "#EC407A"];
 
 export default function Trends() {
+  const { sites, siteId, setSiteId } = useSiteSelector();
   const [tags, setTags] = useState([]);
-  const [selected, setSelected] = useState([]);   // tag IDs (max 8)
-  const [mode, setMode] = useState("window");      // "window" | "range"
+  const [selected, setSelected] = useState([]);
+  const [mode, setMode] = useState("window");
   const [minutes, setMinutes] = useState(15);
   const initEnd = new Date();
   const initStart = new Date(Date.now() - 60 * 60 * 1000);
   const fmtLocal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   const [startDt, setStartDt] = useState(fmtLocal(initStart));
   const [endDt, setEndDt] = useState(fmtLocal(initEnd));
-  const [series, setSeries] = useState({});       // { tag_id: [{ts, v}] }
+  const [series, setSeries] = useState({});
 
   useEffect(() => {
-    api.get("/tags").then(({ data }) => {
+    if (!siteId) return;
+    api.get("/tags", { params: { site_id: siteId } }).then(({ data }) => {
       const analog = data.filter(t => t.tag_type === "analog");
       setTags(analog);
-      if (analog[0]) setSelected([analog[0].id]);
+      setSelected(analog[0] ? [analog[0].id] : []);
     });
-  }, []);
+  }, [siteId]);
 
   useEffect(() => {
     if (!selected.length) { setSeries({}); return; }
@@ -69,9 +72,12 @@ export default function Trends() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <div className="scada-label">HISTORICAL ANALYSIS</div>
-        <h1 className="font-heading font-black text-4xl tracking-tighter">Trends</h1>
+      <div className="flex items-end justify-between">
+        <div>
+          <div className="scada-label">HISTORICAL ANALYSIS</div>
+          <h1 className="font-heading font-black text-4xl tracking-tighter">Trends</h1>
+        </div>
+        <SiteSelector sites={sites} siteId={siteId} setSiteId={setSiteId} />
       </div>
 
       <div className="grid grid-cols-12 gap-1">

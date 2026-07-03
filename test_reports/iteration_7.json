@@ -1,0 +1,43 @@
+{
+  "summary": "RBAC refactor + new endpoints backend verification. All 28 new tests PASSED (28/28) in /app/backend/tests/test_rbac_reports_upload.py. Verified: (1) super_admin login returns role='super_admin' site_ids=[]; client login returns role='client' site_ids=[demoSite]. (2) super_admin GET /api/sites lists ALL sites; client sees ONLY assigned. (3) super_admin POST /api/auth/register {role:plant_admin, site_ids:[demoSite]} succeeds; new plant_admin can log in; token has role=plant_admin. (4) plant_admin GET /api/sites returns ONLY assigned site; GET /api/tags scoped to that site. (5) plant_admin POST /api/devices with own site_id → 200; POST /api/sites → 403; POST /api/auth/register → 403; DELETE /api/users/{id} → 403; GET /api/users → 403. (6) Multi-site client (site_ids=[A,B]) sees both sites in /api/sites and tags across both. (7) super_admin PUT /api/users/{id} with site_ids=[A,B] persists (re-read confirmed via GET /api/users). (8) GET /api/reports/all_tags?site_id&start&end returns {tags:[{id,name,unit}], rows:[{ts,<tag_id>:value,...}], count:N} — wide-format matrix confirmed; row keys subset of tag_ids; invalid dates → 400; client requesting a site not in their scope → 403. (9) POST /api/upload/image with data:image/png returns {id,url}; non-image (data:text/plain) → 400; missing prefix → 400; >4MB → 400; client role → 403. (10) POST/PUT /api/mimics accepts bg_opacity=0.7 (then 0.42) and widgets with size (width/height) + color properties; GET /api/mimics/{id} reads back all fields correctly. (11) Regression: POST /api/log with no auth returns 200; /api/dashboard/summary works for super_admin AND is scoped for client; /api/alarms?site_id={other-site} returns [] for scoped client. NOTE: Report endpoint is exposed as GET (query params) not POST as review copy suggested — GET is the correct RESTful choice; using GET in tests worked without issue.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/reports/all_tags", "issue": "Review request said POST but implementation is GET (with query params). Since params are read-only, GET is correct; only flagging so frontend uses matching verb."},
+      {"endpoint": "/api/auth/register", "issue": "RegisterIn.role Literal excludes legacy 'admin' — if any historical UI still POSTs role='admin' it will 422. Migration converts existing admins to super_admin on startup but the endpoint itself no longer accepts 'admin'."},
+      {"endpoint": "/api/upload/image", "issue": "4MB cap enforced on the ENTIRE data_url string length (>4_500_000 chars), which is base64-inflated ~33% over raw bytes. Effective raw-image cap is ~3.3MB. Consider using raw byte length after base64 decode for accuracy."},
+      {"endpoint": "/api/users/{id} PUT", "issue": "No validation that role is one of the allowed literals; a caller can set role='root' or any string. Consider validating against {super_admin, plant_admin, client}."},
+      {"endpoint": "/api/users/{id} PUT", "issue": "site_ids not validated against existing sites collection — could set orphan site ids."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_rbac_reports_upload.py",
+    "/app/test_reports/pytest/rbac_reports_upload.xml"
+  ],
+  "action_items": [
+    "Confirm frontend uses GET verb for /api/reports/all_tags (not POST). If frontend actually calls POST, either add a POST route mirror or update client.",
+    "Consider validating PUT /api/users/{id} body fields (role literal + site_ids referenced sites) — currently no shape validation.",
+    "Consider validating raw byte length in /api/upload/image after b64 decode rather than data_url length for accurate 4MB cap."
+  ],
+  "critical_code_review_comments": [
+    "require_admin() still accepts legacy 'admin' role — helpful for backward compat but the DB migration already upgrades 'admin' → 'super_admin' at startup, so the branch is likely dead. Consider removing for clarity.",
+    "scope_site_query() edge case: when extra_site_id is provided AND user has no site_ids at all (empty list for a client), it sets site_id='__none__'. Works but a comment or explicit early-return would be clearer.",
+    "user_site_ids() reads legacy 'site_id' scalar as fallback (line 135). Since startup migration always writes 'site_ids', this fallback is defensive but effectively unreachable. OK to keep but note.",
+    "MimicIn.bg_opacity has no bounds validation — a caller can set 5.0 or -1 and it will persist. Add ge=0, le=1 constraint.",
+    "server.py still 1142 lines. Split into routers/ subpackage (auth, sites, devices, tags, alarms, mimics, reports, ingest, connectors).",
+    "delete_site cascades tags/devices/mimics but leaves orphan readings and alarms rows tied to those sites.",
+    "GET /api/reports/all_tags loads up to 100000 readings into memory — no pagination, no aggregation. Fine for demo scale but will break with a large plant.",
+    "No unique index on users.email declared alongside 'email' index — line 234 has unique=True; verify all environments have re-indexed after migration."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_rbac_reports_upload.py"
+  ],
+  "success_rate": {"backend": "100% (28/28 new tests)", "frontend": "skipped per request"},
+  "test_credentials": "admin@scada.io / admin123 (super_admin), client@scada.io / client123 (client). Test users created and cleaned up automatically: TEST_plantadmin_*, TEST_multiclient_*.",
+  "seed_data_creation": "Created one TEST_ExtraPlant site (auto-cleaned in teardown fixture), one plant_admin user and one multi-site client user (both auto-cleaned). Also created and deleted one TEST device and one TEST mimic mid-test.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "New endpoints/behavior: /api/reports/all_tags is GET (site_id, start, end query params). require_super_admin gates /api/sites (write), /api/auth/register, /api/users (list/put/delete). require_admin (super_admin OR plant_admin OR legacy admin) gates devices/tags/mimics/upload/settings/ingest_log/ingest_info. user_site_ids() returns None for super_admin (unrestricted). Pre-existing 5 failures in test_ingest_auth.py + test_ingest_dt_formats.py are UNRELATED to this iteration (log endpoint is now public by design; DT test has simulator interference) — flagged in previous iterations. Full suite run cmd: pytest -o addopts=\"\" /app/backend/tests/ -v.",
+  "rca of the issue": "N/A — no bugs introduced by this iteration. All RBAC scoping, multi-site listing, all_tags wide-matrix reporting, image upload validation, and mimic bg_opacity/widget persistence work as designed."
+}

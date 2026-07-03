@@ -18,11 +18,11 @@ import Users from "./pages/Users";
 import Reports from "./pages/Reports";
 import Ingestion from "./pages/Ingestion";
 
-function Protected({ children, adminOnly }) {
+function Protected({ children, roles }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="min-h-screen flex items-center justify-center text-[#9BA4B5] font-mono-metric tracking-widest text-sm">INITIALIZING SYSTEM…</div>;
   if (!user) return <Navigate to="/login" replace />;
-  if (adminOnly && user.role !== "admin") return <Navigate to="/" replace />;
+  if (roles && roles.length && !roles.includes(user.role)) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -47,12 +47,12 @@ export default function App() {
             <Route path="/reports" element={<Reports />} />
             <Route path="/mimics" element={<MimicList />} />
             <Route path="/mimics/view/:id" element={<MimicViewer />} />
-            <Route path="/mimics/edit/:id" element={<Protected adminOnly><MimicEditor /></Protected>} />
-            <Route path="/sites" element={<Protected adminOnly><Sites /></Protected>} />
-            <Route path="/devices" element={<Protected adminOnly><Devices /></Protected>} />
-            <Route path="/tags" element={<Protected adminOnly><Tags /></Protected>} />
-            <Route path="/ingestion" element={<Protected adminOnly><Ingestion /></Protected>} />
-            <Route path="/users" element={<Protected adminOnly><Users /></Protected>} />
+            <Route path="/mimics/edit/:id" element={<Protected roles={["super_admin","plant_admin","admin"]}><MimicEditor /></Protected>} />
+            <Route path="/sites" element={<Protected roles={["super_admin","admin"]}><Sites /></Protected>} />
+            <Route path="/devices" element={<Protected roles={["super_admin","plant_admin","admin"]}><Devices /></Protected>} />
+            <Route path="/tags" element={<Protected roles={["super_admin","plant_admin","admin"]}><Tags /></Protected>} />
+            <Route path="/ingestion" element={<Protected roles={["super_admin","plant_admin","admin"]}><Ingestion /></Protected>} />
+            <Route path="/users" element={<Protected roles={["super_admin","admin"]}><Users /></Protected>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

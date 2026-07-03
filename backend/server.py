@@ -114,9 +114,39 @@ async def get_current_user(request: Request) -> dict:
 
 
 async def require_admin(user: dict = Depends(get_current_user)) -> dict:
-    if user.get("role") != "admin":
+    """Super admin OR plant admin can perform config actions (create/update tags, devices, mimics)."""
+    if user.get("role") not in ("super_admin", "plant_admin", "admin"):
         raise HTTPException(status_code=403, detail="Admin only")
     return user
+
+
+async def require_super_admin(user: dict = Depends(get_current_user)) -> dict:
+    """Only super admin can manage users and sites."""
+    if user.get("role") not in ("super_admin", "admin"):
+        raise HTTPException(status_code=403, detail="Super admin only")
+    return user
+
+
+def user_site_ids(user: dict) -> Optional[List[str]]:
+    """Return list of site_ids the user is scoped to, or None (unrestricted for super_admin)."""
+    role = user.get("role")
+    if role in ("super_admin", "admin"):
+        return None
+    ids = user.get("site_ids") or ([user["site_id"]] if user.get("site_id") else [])
+    return [i for i in ids if i]
+
+
+def scope_site_query(user: dict, extra_site_id: Optional[str] = None) -> Dict[str, Any]:
+    """Build a Mongo filter constrained to the user's accessible sites."""
+    ids = user_site_ids(user)
+    q: Dict[str, Any] = {}
+    if ids is not None:
+        q["site_id"] = {"$in": ids} if not extra_site_id else extra_site_id
+        if extra_site_id and extra_site_id not in ids:
+            q["site_id"] = "__none__"   # no results
+    elif extra_site_id:
+        q["site_id"] = extra_site_id
+    return q
 
 
 # =================== MODELS ===================
@@ -124,8 +154,8 @@ class RegisterIn(BaseModel):
     email: EmailStr
     password: str
     name: str
-    role: Literal["admin", "client"] = "client"
-    site_id: Optional[str] = None
+    role: Literal["super_admin", "plant_admin", "client"] = "client"
+    site_ids: List[str] = []
 
 
 class LoginIn(BaseModel):
@@ -189,7 +219,8 @@ class MimicIn(BaseModel):
     site_id: str
     name: str
     background_url: Optional[str] = ""
-    widgets: List[Dict[str, Any]] = []   # [{id, tag_id, x, y, kind, label, color}]
+    widgets: List[Dict[str, Any]] = []
+    bg_opacity: Optional[float] = 0.55
 
 
 class AlarmAck(BaseModel):
@@ -218,16 +249,29 @@ async def startup():
             "id": str(uuid.uuid4()),
             "email": admin_email,
             "name": "System Admin",
-            "role": "admin",
-            "site_id": None,
+            "role": "super_admin",
+            "site_ids": [],
             "password_hash": hash_password(admin_pw),
             "created_at": now_utc().isoformat(),
         })
-        log.info(f"Seeded admin: {admin_email}")
+        log.info(f"Seeded super admin: {admin_email}")
     else:
-        # Refresh password from env if changed
         if not verify_password(admin_pw, existing["password_hash"]):
             await db.users.update_one({"email": admin_email}, {"$set": {"password_hash": hash_password(admin_pw)}})
+        # Upgrade legacy "admin" role to super_admin
+        if existing.get("role") == "admin":
+            await db.users.update_one({"email": admin_email}, {"$set": {"role": "super_admin"}})
+
+    # Migrate legacy users: role admin→super_admin, site_id→site_ids
+    async for u in db.users.find({}):
+        upd = {}
+        if u.get("role") == "admin":
+            upd["role"] = "super_admin"
+        if "site_ids" not in u:
+            sid = u.get("site_id")
+            upd["site_ids"] = [sid] if sid else []
+        if upd:
+            await db.users.update_one({"id": u["id"]}, {"$set": upd})
 
     # Seed demo data if none
     if await db.sites.count_documents({}) == 0:
@@ -261,7 +305,7 @@ async def seed_demo_data():
         "email": "client@scada.io",
         "name": "Plant Operator",
         "role": "client",
-        "site_id": site_id,
+        "site_ids": [site_id],
         "password_hash": hash_password("client123"),
         "created_at": now_utc().isoformat(),
     })
@@ -427,10 +471,7 @@ async def login(body: LoginIn, response: Response):
 
 
 @api.post("/auth/register")
-async def register(body: RegisterIn, user: dict = Depends(get_current_user)):
-    # Only admin can register new users
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Admin only")
+async def register(body: RegisterIn, user: dict = Depends(require_super_admin)):
     email = body.email.lower().strip()
     if await db.users.find_one({"email": email}):
         raise HTTPException(status_code=400, detail="Email already exists")
@@ -439,7 +480,7 @@ async def register(body: RegisterIn, user: dict = Depends(get_current_user)):
         "email": email,
         "name": body.name,
         "role": body.role,
-        "site_id": body.site_id,
+        "site_ids": body.site_ids or [],
         "password_hash": hash_password(body.password),
         "created_at": now_utc().isoformat(),
     }
@@ -459,31 +500,40 @@ async def logout(response: Response):
 
 
 @api.get("/users")
-async def list_users(user: dict = Depends(require_admin)):
+async def list_users(user: dict = Depends(require_super_admin)):
     users = await db.users.find({}, {"_id": 0, "password_hash": 0}).to_list(1000)
     return users
 
 
 @api.delete("/users/{user_id}")
-async def delete_user(user_id: str, user: dict = Depends(require_admin)):
+async def delete_user(user_id: str, user: dict = Depends(require_super_admin)):
     if user_id == user["id"]:
         raise HTTPException(status_code=400, detail="Cannot delete self")
     await db.users.delete_one({"id": user_id})
     return {"ok": True}
 
 
+@api.put("/users/{user_id}")
+async def update_user(user_id: str, body: Dict[str, Any], user: dict = Depends(require_super_admin)):
+    allowed = {k: v for k, v in body.items() if k in ("name", "role", "site_ids")}
+    if "password" in body and body["password"]:
+        allowed["password_hash"] = hash_password(body["password"])
+    if not allowed:
+        return await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+    await db.users.update_one({"id": user_id}, {"$set": allowed})
+    return await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
+
+
 # =================== SITES ===================
 @api.get("/sites")
 async def list_sites(user: dict = Depends(get_current_user)):
-    if user["role"] == "admin":
-        sites = await db.sites.find({}, {"_id": 0}).to_list(500)
-    else:
-        sites = await db.sites.find({"id": user.get("site_id")}, {"_id": 0}).to_list(10)
-    return sites
+    ids = user_site_ids(user)
+    q = {} if ids is None else {"id": {"$in": ids}}
+    return await db.sites.find(q, {"_id": 0}).to_list(500)
 
 
 @api.post("/sites")
-async def create_site(body: SiteIn, user: dict = Depends(require_admin)):
+async def create_site(body: SiteIn, user: dict = Depends(require_super_admin)):
     doc = body.model_dump()
     doc["id"] = str(uuid.uuid4())
     doc["created_at"] = now_utc().isoformat()
@@ -493,14 +543,14 @@ async def create_site(body: SiteIn, user: dict = Depends(require_admin)):
 
 
 @api.put("/sites/{site_id}")
-async def update_site(site_id: str, body: SiteIn, user: dict = Depends(require_admin)):
+async def update_site(site_id: str, body: SiteIn, user: dict = Depends(require_super_admin)):
     await db.sites.update_one({"id": site_id}, {"$set": body.model_dump()})
     site = await db.sites.find_one({"id": site_id}, {"_id": 0})
     return site
 
 
 @api.delete("/sites/{site_id}")
-async def delete_site(site_id: str, user: dict = Depends(require_admin)):
+async def delete_site(site_id: str, user: dict = Depends(require_super_admin)):
     await db.sites.delete_one({"id": site_id})
     await db.devices.delete_many({"site_id": site_id})
     await db.tags.delete_many({"site_id": site_id})
@@ -511,11 +561,7 @@ async def delete_site(site_id: str, user: dict = Depends(require_admin)):
 # =================== DEVICES ===================
 @api.get("/devices")
 async def list_devices(site_id: Optional[str] = None, user: dict = Depends(get_current_user)):
-    q = {}
-    if user["role"] != "admin":
-        q["site_id"] = user.get("site_id")
-    elif site_id:
-        q["site_id"] = site_id
+    q = scope_site_query(user, site_id)
     return await db.devices.find(q, {"_id": 0}).to_list(1000)
 
 
@@ -546,11 +592,7 @@ async def delete_device(device_id: str, user: dict = Depends(require_admin)):
 @api.get("/tags")
 async def list_tags(site_id: Optional[str] = None, device_id: Optional[str] = None,
                     user: dict = Depends(get_current_user)):
-    q = {}
-    if user["role"] != "admin":
-        q["site_id"] = user.get("site_id")
-    elif site_id:
-        q["site_id"] = site_id
+    q = scope_site_query(user, site_id)
     if device_id:
         q["device_id"] = device_id
     return await db.tags.find(q, {"_id": 0}).to_list(2000)
@@ -561,7 +603,8 @@ async def get_tag(tag_id: str, user: dict = Depends(get_current_user)):
     tag = await db.tags.find_one({"id": tag_id}, {"_id": 0})
     if not tag:
         raise HTTPException(404, "Not found")
-    if user["role"] != "admin" and tag.get("site_id") != user.get("site_id"):
+    ids = user_site_ids(user)
+    if ids is not None and tag.get("site_id") not in ids:
         raise HTTPException(403, "Forbidden")
     return tag
 
@@ -598,7 +641,8 @@ async def tag_history(tag_id: str, minutes: int = 30,
     tag = await db.tags.find_one({"id": tag_id}, {"_id": 0})
     if not tag:
         raise HTTPException(404, "Not found")
-    if user["role"] != "admin" and tag.get("site_id") != user.get("site_id"):
+    ids = user_site_ids(user)
+    if ids is not None and tag.get("site_id") not in ids:
         raise HTTPException(403, "Forbidden")
     q = {"tag_id": tag_id}
     if start or end:
@@ -619,12 +663,11 @@ async def tag_history(tag_id: str, minutes: int = 30,
 # =================== ALARMS ===================
 @api.get("/alarms")
 async def list_alarms(active_only: bool = False, limit: int = 200,
+                      site_id: Optional[str] = None,
                       user: dict = Depends(get_current_user)):
-    q = {}
+    q = scope_site_query(user, site_id)
     if active_only:
         q["active"] = True
-    if user["role"] != "admin":
-        q["site_id"] = user.get("site_id")
     return await db.alarms.find(q, {"_id": 0}).sort("ts", -1).to_list(limit)
 
 
@@ -640,13 +683,23 @@ async def ack_alarm(alarm_id: str, body: AlarmAck, user: dict = Depends(get_curr
 
 
 # =================== MIMICS ===================
+@api.post("/upload/image")
+async def upload_image(body: Dict[str, Any], user: dict = Depends(require_admin)):
+    """Store image as base64 data URL. Returns URL usable as background."""
+    data = body.get("data_url") or ""
+    if not data.startswith("data:image/"):
+        raise HTTPException(400, "Invalid image data URL")
+    # Cap size at ~4MB
+    if len(data) > 4_500_000:
+        raise HTTPException(400, "Image too large (max 4MB)")
+    doc = {"id": str(uuid.uuid4()), "data_url": data, "uploaded_by": user["email"], "ts": now_utc().isoformat()}
+    await db.images.insert_one(doc)
+    return {"id": doc["id"], "url": data}
+
+
 @api.get("/mimics")
 async def list_mimics(site_id: Optional[str] = None, user: dict = Depends(get_current_user)):
-    q = {}
-    if user["role"] != "admin":
-        q["site_id"] = user.get("site_id")
-    elif site_id:
-        q["site_id"] = site_id
+    q = scope_site_query(user, site_id)
     return await db.mimics.find(q, {"_id": 0}).to_list(200)
 
 
@@ -655,7 +708,8 @@ async def get_mimic(mimic_id: str, user: dict = Depends(get_current_user)):
     m = await db.mimics.find_one({"id": mimic_id}, {"_id": 0})
     if not m:
         raise HTTPException(404, "Not found")
-    if user["role"] != "admin" and m.get("site_id") != user.get("site_id"):
+    ids = user_site_ids(user)
+    if ids is not None and m.get("site_id") not in ids:
         raise HTTPException(403, "Forbidden")
     return m
 
@@ -686,13 +740,37 @@ async def delete_mimic(mimic_id: str, user: dict = Depends(require_admin)):
 
 
 # =================== DASHBOARD ===================
+@api.get("/reports/all_tags")
+async def report_all_tags(site_id: str, start: str, end: str,
+                          user: dict = Depends(get_current_user)):
+    """Consolidated report: wide-format matrix of all tags at each timestamp for a site."""
+    ids = user_site_ids(user)
+    if ids is not None and site_id not in ids:
+        raise HTTPException(403, "Forbidden")
+    try:
+        start_iso = datetime.fromisoformat(start.replace("Z", "+00:00")).isoformat()
+        end_iso = datetime.fromisoformat(end.replace("Z", "+00:00")).isoformat()
+    except Exception:
+        raise HTTPException(400, "Invalid date range")
+    tags = await db.tags.find({"site_id": site_id}, {"_id": 0}).to_list(2000)
+    tag_ids = [t["id"] for t in tags]
+    readings = await db.readings.find(
+        {"site_id": site_id, "tag_id": {"$in": tag_ids},
+         "ts": {"$gte": start_iso, "$lte": end_iso}}, {"_id": 0}
+    ).sort("ts", 1).to_list(100000)
+    # Bucket by second → tag → value
+    matrix: Dict[str, Dict[str, Any]] = {}
+    for r in readings:
+        row = matrix.setdefault(r["ts"], {"ts": r["ts"]})
+        row[r["tag_id"]] = r["value"]
+    rows = list(matrix.values())
+    return {"tags": [{"id": t["id"], "name": t["name"], "unit": t.get("unit", "")} for t in tags],
+            "rows": rows, "count": len(rows)}
+
+
 @api.get("/dashboard/summary")
 async def dashboard_summary(site_id: Optional[str] = None, user: dict = Depends(get_current_user)):
-    q = {}
-    if user["role"] != "admin":
-        q["site_id"] = user.get("site_id")
-    elif site_id:
-        q["site_id"] = site_id
+    q = scope_site_query(user, site_id)
     tags = await db.tags.find(q, {"_id": 0}).to_list(2000)
     devices = await db.devices.find(q, {"_id": 0}).to_list(500)
     active_alarms = await db.alarms.count_documents({**q, "active": True})
