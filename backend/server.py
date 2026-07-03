@@ -515,8 +515,20 @@ async def delete_user(user_id: str, user: dict = Depends(require_super_admin)):
 
 @api.put("/users/{user_id}")
 async def update_user(user_id: str, body: Dict[str, Any], user: dict = Depends(require_super_admin)):
-    allowed = {k: v for k, v in body.items() if k in ("name", "role", "site_ids")}
-    if "password" in body and body["password"]:
+    allowed: Dict[str, Any] = {}
+    if "name" in body and isinstance(body["name"], str):
+        allowed["name"] = body["name"]
+    if "role" in body:
+        if body["role"] not in ("super_admin", "plant_admin", "client"):
+            raise HTTPException(status_code=400, detail="Invalid role")
+        allowed["role"] = body["role"]
+    if "site_ids" in body:
+        if not isinstance(body["site_ids"], list):
+            raise HTTPException(status_code=400, detail="site_ids must be a list")
+        # Filter to only existing site ids
+        valid_ids = {s["id"] async for s in db.sites.find({}, {"id": 1})}
+        allowed["site_ids"] = [i for i in body["site_ids"] if i in valid_ids]
+    if body.get("password"):
         allowed["password_hash"] = hash_password(body["password"])
     if not allowed:
         return await db.users.find_one({"id": user_id}, {"_id": 0, "password_hash": 0})
