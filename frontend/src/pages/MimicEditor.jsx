@@ -148,6 +148,7 @@ export default function MimicEditor() {
       await api.put(`/mimics/${id}`, {
         site_id: mimic.site_id, name: mimic.name, background_url: mimic.background_url, widgets: mimic.widgets,
         bg_opacity: mimic.bg_opacity ?? 0.55,
+        bg_width: mimic.bg_width || 0, bg_height: mimic.bg_height || 0,
       });
       toast.success("Mimic saved");
     } catch (e) { toast.error(formatApiError(e)); }
@@ -207,8 +208,13 @@ export default function MimicEditor() {
                 reader.onload = async () => {
                   try {
                     const { data } = await api.post("/upload/image", { data_url: reader.result });
-                    setMimic((m) => ({ ...m, background_url: data.url }));
-                    toast.success("Image uploaded");
+                    // Read natural dimensions
+                    const img = new window.Image();
+                    img.onload = () => {
+                      setMimic((m) => ({ ...m, background_url: data.url, bg_width: img.naturalWidth, bg_height: img.naturalHeight }));
+                      toast.success(`Image ${img.naturalWidth}×${img.naturalHeight} uploaded`);
+                    };
+                    img.src = data.url;
                   } catch (err) { toast.error(formatApiError(err)); }
                 };
                 reader.readAsDataURL(file);
@@ -218,9 +224,12 @@ export default function MimicEditor() {
               </div>
             </label>
             {mimic.background_url && (
-              <button type="button" onClick={() => setMimic({ ...mimic, background_url: "" })} className="w-full mt-1 border border-[#2C3238] hover:border-[#FF3B30] hover:text-[#FF3B30] text-[#9BA4B5] px-2 py-1 font-mono-metric uppercase text-[10px] tracking-wider">
-                CLEAR IMAGE
-              </button>
+              <>
+                <button type="button" onClick={() => setMimic({ ...mimic, background_url: "", bg_width: 0, bg_height: 0 })} className="w-full mt-1 border border-[#2C3238] hover:border-[#FF3B30] hover:text-[#FF3B30] text-[#9BA4B5] px-2 py-1 font-mono-metric uppercase text-[10px] tracking-wider">
+                  CLEAR IMAGE
+                </button>
+                {mimic.bg_width ? <div className="mt-1 font-mono-metric text-[9px] text-[#5A6573]">CANVAS: {mimic.bg_width}×{mimic.bg_height}px</div> : null}
+              </>
             )}
             <div className="scada-label mt-3 mb-1">IMAGE OPACITY</div>
             <input type="range" min="0.1" max="1" step="0.05" value={mimic.bg_opacity ?? 0.55}
@@ -231,25 +240,35 @@ export default function MimicEditor() {
 
         {/* Canvas */}
         <div className="col-span-8">
-          <div
-            ref={canvasRef}
-            data-testid="mimic-canvas"
-            onClick={() => setSelected(null)}
-            className="relative w-full border-2 border-dashed border-[#2C3238] dot-grid overflow-hidden"
-            style={{
-              height: "70vh",
-              background: mimic.background_url
-                ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${mimic.background_url}) center/cover`
-                : "#0B0D0F",
-            }}
-          >
-            {(mimic.widgets || []).map(w => (
-              <div key={w.id} onMouseDown={(e) => onMouseDown(e, w)}>
-                <MimicWidget w={w} tag={tagById[w.tag_id]} onClick={(e) => { e.stopPropagation(); setSelected(w.id); }} selected={selected === w.id} />
-              </div>
-            ))}
+          <div className="w-full max-h-[75vh] overflow-auto border border-[#2C3238]">
+            <div
+              ref={canvasRef}
+              data-testid="mimic-canvas"
+              onClick={() => setSelected(null)}
+              className="relative dot-grid"
+              style={{
+                width: mimic.bg_width ? `${mimic.bg_width}px` : "1600px",
+                height: mimic.bg_height ? `${mimic.bg_height}px` : "900px",
+                backgroundColor: "#0B0D0F",
+                backgroundImage: mimic.background_url
+                  ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${mimic.background_url})`
+                  : "none",
+                backgroundRepeat: "no-repeat",
+                backgroundSize: mimic.bg_width ? `${mimic.bg_width}px ${mimic.bg_height}px` : "cover",
+                backgroundPosition: "top left",
+              }}
+            >
+              {(mimic.widgets || []).map(w => (
+                <div key={w.id} onMouseDown={(e) => onMouseDown(e, w)}>
+                  <MimicWidget w={w} tag={tagById[w.tag_id]} onClick={(e) => { e.stopPropagation(); setSelected(w.id); }} selected={selected === w.id} />
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="font-mono-metric text-[10px] text-[#5A6573] mt-2 uppercase tracking-widest">DRAG WIDGETS TO POSITION • {mimic.widgets?.length || 0} ITEMS</div>
+          <div className="font-mono-metric text-[10px] text-[#5A6573] mt-2 uppercase tracking-widest">
+            DRAG WIDGETS TO POSITION • {mimic.widgets?.length || 0} ITEMS
+            {mimic.bg_width ? ` • CANVAS ${mimic.bg_width}×${mimic.bg_height}` : ""}
+          </div>
         </div>
 
         {/* Properties */}

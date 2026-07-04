@@ -221,6 +221,8 @@ class MimicIn(BaseModel):
     background_url: Optional[str] = ""
     widgets: List[Dict[str, Any]] = []
     bg_opacity: Optional[float] = 0.55
+    bg_width: Optional[int] = 0
+    bg_height: Optional[int] = 0
 
 
 class AlarmAck(BaseModel):

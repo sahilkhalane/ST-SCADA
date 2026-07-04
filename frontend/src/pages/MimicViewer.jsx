@@ -52,24 +52,31 @@ export default function MimicViewer() {
         )}
       </div>
 
-      <div
-        data-testid="mimic-viewer-canvas"
-        className="relative w-full border border-[#2C3238] overflow-hidden"
-        style={{
-          height: "75vh",
-          background: mimic.background_url
-            ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${mimic.background_url}) center/cover`
-            : "#0B0D0F",
-        }}
-      >
-        {(mimic.widgets || []).map(w => (
-          <MimicWidget key={w.id} w={w} tag={tagById[w.tag_id]} />
-        ))}
-        {(!mimic.widgets || mimic.widgets.length === 0) && (
-          <div className="absolute inset-0 flex items-center justify-center text-[#5A6573] font-mono-metric text-sm">
-            NO WIDGETS CONFIGURED
-          </div>
-        )}
+      <div className="w-full max-h-[85vh] overflow-auto border border-[#2C3238]">
+        <div
+          data-testid="mimic-viewer-canvas"
+          className="relative"
+          style={{
+            width: mimic.bg_width ? `${mimic.bg_width}px` : "1600px",
+            height: mimic.bg_height ? `${mimic.bg_height}px` : "900px",
+            backgroundColor: "#0B0D0F",
+            backgroundImage: mimic.background_url
+              ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${mimic.background_url})`
+              : "none",
+            backgroundRepeat: "no-repeat",
+            backgroundSize: mimic.bg_width ? `${mimic.bg_width}px ${mimic.bg_height}px` : "cover",
+            backgroundPosition: "top left",
+          }}
+        >
+          {(mimic.widgets || []).map(w => (
+            <MimicWidget key={w.id} w={w} tag={tagById[w.tag_id]} />
+          ))}
+          {(!mimic.widgets || mimic.widgets.length === 0) && (
+            <div className="absolute inset-0 flex items-center justify-center text-[#5A6573] font-mono-metric text-sm">
+              NO WIDGETS CONFIGURED
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

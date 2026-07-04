@@ -55,9 +55,10 @@ export default function AppShell({ children }) {
     <div className="min-h-screen flex bg-[#0B0D0F] text-[#E3E8EE]">
       <aside className="w-60 border-r border-[#2C3238] bg-[#0B0D0F] flex flex-col sticky top-0 h-screen shrink-0" data-testid="sidebar">
         <div className="h-14 flex items-center px-4 border-b border-[#2C3238] gap-3">
-          <Radio className="text-[#00E5FF]" size={22} />
+          {/* <Radio className="text-[#00E5FF]" size={22} /> */}
+          <img class="text-[#00E5FF]" height="40" width="80" alt="ST-Scada Logo" src="/images/st-logo.png"></img>
           <div>
-            <div className="font-heading font-black text-base leading-none">NEXUS<span className="text-[#00E5FF]">.SCADA</span></div>
+            <div className="font-heading font-black text-base leading-none">ST<span className="text-[#00E5FF]">.SCADA</span></div>
             <div className="scada-label leading-none mt-1">v1.0 // industrial</div>
           </div>
         </div>
