@@ -1,0 +1,36 @@
+{
+  "summary": "Backend-only verification of new site-scoped stats/purge endpoints. 16/16 tests PASSED in /app/backend/tests/test_site_purge_stats.py. Verified: (1) GET /api/sites/{id}/stats as super_admin returns {readings, alarms, active_alarms, tags, devices} all ints >=0. (2) GET stats as client for their assigned demo site → 200; for a non-scoped site (Magnesia) → 403. (3) GET stats without auth → 401/403. (4) POST /api/sites/{id}/purge as client → 403; as plant_admin (freshly created with site_ids=[demo]) → 403; no auth → 401/403. (5) Invalid 'before' datetime → 400 as designed. (6) Default purge (empty body) deletes readings + cleared alarms; response has {site_id, deleted:{readings,alarms}}. (7) Purge {readings:true, alarms:true} drops counts: readings snapshot dropped from thousands to <100 (simulator running), cleared alarms removed, tags/devices unchanged. active_alarms preserved when active_too=false. (8) Purge {active_too:true} drops active_alarms count. (9) Purge {before: <ISO cutoff>} deletes only older data; readings created AFTER cutoff by simulator survived (verified s1.readings > 0). (10) Regression: /api/dashboard/summary, /api/tags?site_id=, /api/alarms?site_id=, POST /api/log (public gateway) all still 200.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/sites/{id}/purge", "issue": "No Pydantic model for request body — uses raw Dict[str, Any]. Unknown fields silently ignored; boolean flags accept truthy strings which could be unintended. Prefer a PurgeIn Pydantic model."},
+      {"endpoint": "POST /api/sites/{id}/purge", "issue": "Does not validate that site_id exists — a random UUID returns 200 with deleted:0. Consider 404 for unknown sites to give clearer error."},
+      {"endpoint": "POST /api/sites/{id}/purge", "issue": "'ingest_log' branch when 'before' is set relies on q_base['ts'] existing; correct here but tightly coupled. Refactor to compute the 'before' filter once and reuse."},
+      {"endpoint": "GET /api/sites/{id}/stats", "issue": "Does not validate that site_id exists — unknown site returns zero counts with 200. plant_admin/client 403 works, but super_admin sees false-zero for typos."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_site_purge_stats.py",
+    "/app/test_reports/pytest/site_purge_stats.xml"
+  ],
+  "action_items": [
+    "(Optional) Add PurgeIn Pydantic model with typed booleans and Optional[datetime] before, validated by FastAPI (would remove the manual try/except for ISO parsing).",
+    "(Optional) Return 404 from stats/purge if site_id not found in sites collection — clearer UX.",
+    "Nothing blocking — feature works as specified."
+  ],
+  "critical_code_review_comments": [
+    "purge_site_data uses Optional[Dict[str, Any]] body which will accept any payload; couple this with require_super_admin means only trusted callers hit it, but still worth typing.",
+    "site_stats runs 5 count_documents in serial — could be parallelized with asyncio.gather for very large collections. Not required for demo scale.",
+    "Simulator prune interval change (2s → 60s) means memory/DB will grow ~30x faster between prunes; new stats+purge endpoints are the mitigation. The indexes added on startup (site_id, ts) will make count_documents/delete_many acceptable.",
+    "The 'active_too' + 'active:False' filter merge is a fine two-branch approach but the 'aq[\"active\"] = False' still targets docs missing the 'active' field as False (Mongo strict equality); confirm all alarm docs have an explicit 'active' boolean or add a $or with $exists:false if legacy rows exist."
+  ],
+  "updated_files": ["/app/backend/tests/test_site_purge_stats.py"],
+  "success_rate": {"backend": "100% (16/16)", "frontend": "skipped per request"},
+  "test_credentials": "admin@scada.io / admin123 (super_admin), client@scada.io / client123 (client, scoped to Demo Plant A). One transient TEST_plant_purge_* plant_admin user is created and deleted by the fixture.",
+  "seed_data_creation": "No permanent seed data added. Fixture auto-creates+deletes one plant_admin user (TEST_plant_purge_*). No extra sites created (existing 'Magnesia' site used as non-scoped site for client 403 test).",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "New endpoints live: GET /api/sites/{id}/stats (any authed user with site scope) and POST /api/sites/{id}/purge (super_admin only). Body: {readings=true, alarms=true, active_too=false, ingest_log=false, before?:ISO}. Invalid before → 400. Default alarms flag deletes only cleared (active=false) alarms unless active_too=true. Stats returns readings/alarms/active_alarms/tags/devices. Simulator now prunes every 60s (down from 2s) so readings/alarms accumulate faster; purge is the manual cleanup path. Two sites exist in DB: Demo Plant A (id 036e95a3-...) — client's assigned site, and Magnesia (id 58d218b3-...). Reusable test file: /app/backend/tests/test_site_purge_stats.py.",
+  "rca of the issue": "N/A — feature works as designed; no bugs found in this iteration."
+}

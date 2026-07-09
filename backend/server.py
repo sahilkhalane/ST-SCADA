@@ -237,10 +237,19 @@ async def startup():
     await db.users.create_index("id", unique=True)
     await db.sites.create_index("id", unique=True)
     await db.devices.create_index("id", unique=True)
+    await db.devices.create_index("site_id")
+    await db.devices.create_index("external_id")
     await db.tags.create_index("id", unique=True)
+    await db.tags.create_index("site_id")
+    await db.tags.create_index("device_id")
     await db.readings.create_index([("tag_id", 1), ("ts", -1)])
+    await db.readings.create_index([("site_id", 1), ("ts", -1)])
+    await db.readings.create_index("ts")
     await db.alarms.create_index([("ts", -1)])
+    await db.alarms.create_index([("site_id", 1), ("active", 1)])
     await db.mimics.create_index("id", unique=True)
+    await db.mimics.create_index("site_id")
+    await db.ingest_log.create_index([("ts", -1)])
 
     # Seed admin
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@scada.io")
@@ -449,8 +458,9 @@ async def simulator_loop():
                     await ws_manager.broadcast({"type": "alarm_new", **a})
 
             # Prune readings older than 24h to keep DB light
-            cutoff = (now_utc() - timedelta(hours=24)).isoformat()
-            await db.readings.delete_many({"ts": {"$lt": cutoff}})
+            if _sim_t % 30 == 0:
+                cutoff = (now_utc() - timedelta(hours=24)).isoformat()
+                await db.readings.delete_many({"ts": {"$lt": cutoff}})
         except Exception as e:
             log.exception(f"simulator error: {e}")
         await asyncio.sleep(2)
@@ -569,7 +579,64 @@ async def delete_site(site_id: str, user: dict = Depends(require_super_admin)):
     await db.devices.delete_many({"site_id": site_id})
     await db.tags.delete_many({"site_id": site_id})
     await db.mimics.delete_many({"site_id": site_id})
+    await db.readings.delete_many({"site_id": site_id})
+    await db.alarms.delete_many({"site_id": site_id})
     return {"ok": True}
+
+
+@api.post("/sites/{site_id}/purge")
+async def purge_site_data(site_id: str, body: Optional[Dict[str, Any]] = None,
+                          user: dict = Depends(require_super_admin)):
+    """Delete sensor readings and/or alarms for a site (keeps site/devices/tags/mimics).
+    Optional body: {before: ISO datetime} to only delete data older than that.
+    Body flags: readings=true (default), alarms=true (default), ingest_log=false (default).
+    """
+    body = body or {}
+    delete_readings = body.get("readings", True)
+    delete_alarms = body.get("alarms", True)
+    delete_ingest = body.get("ingest_log", False)
+    before = body.get("before")
+    q_base = {"site_id": site_id}
+    if before:
+        try:
+            before_iso = datetime.fromisoformat(before.replace("Z", "+00:00")).isoformat()
+            q_base["ts"] = {"$lt": before_iso}
+        except Exception:
+            raise HTTPException(400, "Invalid 'before' datetime")
+
+    result = {"site_id": site_id, "deleted": {}}
+    if delete_readings:
+        r = await db.readings.delete_many(q_base)
+        result["deleted"]["readings"] = r.deleted_count
+    if delete_alarms:
+        # alarms only cleared alarms (not active); or all when 'active_too'
+        aq = dict(q_base)
+        if not body.get("active_too"):
+            aq["active"] = False
+        a = await db.alarms.delete_many(aq)
+        result["deleted"]["alarms"] = a.deleted_count
+    if delete_ingest:
+        # ingest_log has no site_id; skip site scoping unless global
+        if before:
+            i = await db.ingest_log.delete_many({"ts": {"$lt": q_base["ts"]["$lt"]}})
+        else:
+            i = await db.ingest_log.delete_many({})
+        result["deleted"]["ingest_log"] = i.deleted_count
+    return result
+
+
+@api.get("/sites/{site_id}/stats")
+async def site_stats(site_id: str, user: dict = Depends(get_current_user)):
+    ids = user_site_ids(user)
+    if ids is not None and site_id not in ids:
+        raise HTTPException(403, "Forbidden")
+    return {
+        "readings": await db.readings.count_documents({"site_id": site_id}),
+        "alarms": await db.alarms.count_documents({"site_id": site_id}),
+        "active_alarms": await db.alarms.count_documents({"site_id": site_id, "active": True}),
+        "tags": await db.tags.count_documents({"site_id": site_id}),
+        "devices": await db.devices.count_documents({"site_id": site_id}),
+    }
 
 
 # =================== DEVICES ===================
@@ -670,7 +737,7 @@ async def tag_history(tag_id: str, minutes: int = 30,
         q["ts"] = ts_q
     else:
         q["ts"] = {"$gte": (now_utc() - timedelta(minutes=minutes)).isoformat()}
-    readings = await db.readings.find(q, {"_id": 0}).sort("ts", 1).to_list(20000)
+    readings = await db.readings.find(q, {"_id": 0}).sort("ts", 1).to_list(5000)
     return {"tag": tag, "readings": readings}
 
 
@@ -771,7 +838,7 @@ async def report_all_tags(site_id: str, start: str, end: str,
     readings = await db.readings.find(
         {"site_id": site_id, "tag_id": {"$in": tag_ids},
          "ts": {"$gte": start_iso, "$lte": end_iso}}, {"_id": 0}
-    ).sort("ts", 1).to_list(100000)
+    ).sort("ts", 1).to_list(20000)
     # Bucket by second → tag → value
     matrix: Dict[str, Dict[str, Any]] = {}
     for r in readings:

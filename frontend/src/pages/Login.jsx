@@ -10,8 +10,8 @@ const HERO = "https://images.pexels.com/photos/35792107/pexels-photo-35792107.jp
 export default function Login() {
   const { user, login } = useAuth();
   const nav = useNavigate();
-  const [email, setEmail] = useState("admin@scada.io");
-  const [password, setPassword] = useState("admin123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
 
   if (user) return <Navigate to="/" replace />;
@@ -103,11 +103,11 @@ export default function Login() {
             Authenticate
           </button>
 
-          <div className="mt-8 scada-panel p-3 text-xs">
+          {/* <div className="mt-8 scada-panel p-3 text-xs">
             <div className="scada-label mb-2">DEMO CREDENTIALS</div>
             <div className="font-mono-metric text-[#E3E8EE]">admin@scada.io / admin123</div>
             <div className="font-mono-metric text-[#9BA4B5]">client@scada.io / client123</div>
-          </div>
+          </div> */}
         </form>
       </div>
     </div>
