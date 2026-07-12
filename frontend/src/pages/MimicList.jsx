@@ -43,7 +43,7 @@ export default function MimicList() {
       <div className="flex justify-between items-end">
         <div>
           <div className="scada-label">PLANT VISUALIZATION</div>
-          <h1 className="font-heading font-black text-4xl tracking-tighter">Mimic Diagrams</h1>
+          {/* <h1 className="font-heading font-black text-4xl tracking-tighter">Mimic Diagrams</h1> */}
         </div>
         {isAdmin && (
           <div className="flex items-center gap-3">

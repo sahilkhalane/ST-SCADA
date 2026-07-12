@@ -249,6 +249,7 @@ async def startup():
     await db.alarms.create_index([("site_id", 1), ("active", 1)])
     await db.mimics.create_index("id", unique=True)
     await db.mimics.create_index("site_id")
+    await db.images.create_index("id", unique=True)
     await db.ingest_log.create_index([("ts", -1)])
 
     # Seed admin
@@ -292,10 +293,47 @@ async def startup():
     if not await db.settings.find_one({"id": "global"}):
         await db.settings.insert_one({"id": "global", "simulator_enabled": True})
 
+    # Migrate legacy mimics that embed base64 in background_url (perf fix)
+    await migrate_mimic_background_images()
+
     # Start simulator
     asyncio.create_task(simulator_loop())
     asyncio.create_task(connector_loop())
     log.info("SCADA backend ready")
+
+
+async def migrate_mimic_background_images():
+    """Move any base64 data URLs stored in mimics.background_url into the images
+    collection and replace the field with a short /api/images/{id} URL.
+    This preserves the background image while making the mimics list endpoint fast."""
+    try:
+        cursor = db.mimics.find({"background_url": {"$regex": "^data:image/"}}, {"id": 1, "background_url": 1})
+        migrated = 0
+        async for m in cursor:
+            data = m.get("background_url") or ""
+            mime, raw = _parse_data_url(data)
+            if not raw:
+                # Corrupt — clear it so list stays small
+                await db.mimics.update_one({"id": m["id"]}, {"$set": {"background_url": ""}})
+                continue
+            img_id = str(uuid.uuid4())
+            await db.images.insert_one({
+                "id": img_id,
+                "mime": mime,
+                "bytes": raw,
+                "size": len(raw),
+                "uploaded_by": "migration",
+                "ts": now_utc().isoformat(),
+            })
+            await db.mimics.update_one(
+                {"id": m["id"]},
+                {"$set": {"background_url": f"/api/images/{img_id}"}},
+            )
+            migrated += 1
+        if migrated:
+            log.info(f"Migrated {migrated} mimic background images to /api/images/*")
+    except Exception as e:
+        log.warning(f"Mimic bg migration skipped: {e}")
 
 
 async def get_settings() -> dict:
@@ -764,24 +802,80 @@ async def ack_alarm(alarm_id: str, body: AlarmAck, user: dict = Depends(get_curr
 
 
 # =================== MIMICS ===================
+import base64 as _b64
+
+
+def _parse_data_url(data: str):
+    """Return (mime, bytes) from a data:image/...;base64,... URL, else (None, None)."""
+    if not data or not data.startswith("data:"):
+        return None, None
+    try:
+        header, _, payload = data.partition(",")
+        # header looks like: data:image/png;base64
+        mime = header[5:].split(";")[0] or "image/png"
+        raw = _b64.b64decode(payload)
+        return mime, raw
+    except Exception:
+        return None, None
+
+
 @api.post("/upload/image")
 async def upload_image(body: Dict[str, Any], user: dict = Depends(require_admin)):
-    """Store image as base64 data URL. Returns URL usable as background."""
+    """Store image (decoded bytes) and return a short public URL for use as CSS background."""
     data = body.get("data_url") or ""
     if not data.startswith("data:image/"):
         raise HTTPException(400, "Invalid image data URL")
-    # Cap size at ~4MB
+    # Cap size at ~4MB (base64 string length)
     if len(data) > 4_500_000:
         raise HTTPException(400, "Image too large (max 4MB)")
-    doc = {"id": str(uuid.uuid4()), "data_url": data, "uploaded_by": user["email"], "ts": now_utc().isoformat()}
-    await db.images.insert_one(doc)
-    return {"id": doc["id"], "url": data}
+    mime, raw = _parse_data_url(data)
+    if not raw:
+        raise HTTPException(400, "Invalid image data URL")
+    img_id = str(uuid.uuid4())
+    await db.images.insert_one({
+        "id": img_id,
+        "mime": mime,
+        "bytes": raw,
+        "size": len(raw),
+        "uploaded_by": user["email"],
+        "ts": now_utc().isoformat(),
+    })
+    return {"id": img_id, "url": f"/api/images/{img_id}"}
+
+
+@api.get("/images/{image_id}")
+async def get_image(image_id: str):
+    """Serve stored image bytes. Public (UUIDs are unguessable) so CSS background-image works."""
+    doc = await db.images.find_one({"id": image_id})
+    if not doc:
+        raise HTTPException(404, "Not found")
+    mime = doc.get("mime") or "image/png"
+    raw = doc.get("bytes")
+    # Legacy: some old docs stored data_url string instead of bytes
+    if raw is None:
+        _m, _r = _parse_data_url(doc.get("data_url") or "")
+        if _r is None:
+            raise HTTPException(404, "Image data missing")
+        mime, raw = (_m or mime), _r
+    return Response(
+        content=raw,
+        media_type=mime,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @api.get("/mimics")
 async def list_mimics(site_id: Optional[str] = None, user: dict = Depends(get_current_user)):
     q = scope_site_query(user, site_id)
-    return await db.mimics.find(q, {"_id": 0}).to_list(200)
+    docs = await db.mimics.find(q, {"_id": 0}).to_list(200)
+    # Safety: never ship base64 blobs in the list response (keeps page fast even if
+    # migration hasn't touched a record yet). Full image is still fetched on GET /mimics/{id}.
+    for d in docs:
+        bg = d.get("background_url") or ""
+        if isinstance(bg, str) and bg.startswith("data:"):
+            d["background_url"] = ""
+            d["background_pending_migration"] = True
+    return docs
 
 
 @api.get("/mimics/{mimic_id}")

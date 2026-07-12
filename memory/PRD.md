@@ -53,3 +53,12 @@ User clarifications (Feb 2026):
 - Modbus/OPC-UA polling worker (server-side connector) as alternative to gateway-push
 - Site map of devices with geo coordinates
 - Audit log & user activity timeline
+
+## [2026-07-12] Mimic section performance fix (P0)
+- Root cause: `/api/upload/image` used to return the full base64 data URL, which then got persisted inside every mimic's `background_url` field. `GET /api/mimics` streamed all those base64 blobs (multi-MB per row) on every open of the Mimic section, freezing the UI.
+- Fix (backend, `server.py`):
+  1. `/api/upload/image` now decodes the data URL, stores raw bytes + mime in `db.images`, and returns a short reference: `/api/images/{id}`.
+  2. New public endpoint `GET /api/images/{id}` serves the stored bytes with proper `Content-Type` (browser can use it as a CSS background). UUID makes the URL unguessable.
+  3. Startup migration `migrate_mimic_background_images()` moves any existing base64 blobs from `mimics.background_url` into `db.images` and rewrites the field with a short URL. No image loss, no data deletion.
+  4. `GET /api/mimics` list has a defensive strip to never emit `data:` blobs even if migration hasn't touched a row.
+- Result: `/api/mimics` list dropped from multi-MB to ~2.7 KB. Detail request stays small (image loaded lazily by browser via `<div style="background:url(...)">`).
