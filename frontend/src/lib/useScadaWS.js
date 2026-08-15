@@ -1,6 +1,10 @@
 import { useEffect, useRef } from "react";
 
-const BACKEND = process.env.REACT_APP_BACKEND_URL;
+const getWsUrl = () => {
+  const envUrl = process.env.REACT_APP_BACKEND_URL;
+  const base = envUrl ? envUrl.replace(/\/$/, "") : window.location.origin;
+  return base.replace(/^http/, "ws") + "/api/ws";
+};
 
 export function useScadaWS(onMessage) {
   const wsRef = useRef(null);
@@ -12,7 +16,7 @@ export function useScadaWS(onMessage) {
     let retry = 0;
     const connect = () => {
       if (stop) return;
-      const wsUrl = BACKEND.replace(/^http/, "ws") + "/api/ws";
+      const wsUrl = getWsUrl();
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
       ws.onmessage = (e) => {

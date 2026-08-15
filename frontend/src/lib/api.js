@@ -1,6 +1,12 @@
 import axios from "axios";
 
-const BACKEND = process.env.REACT_APP_BACKEND_URL;
+const getBackendUrl = () => {
+  const envUrl = process.env.REACT_APP_BACKEND_URL;
+  if (envUrl) return envUrl.replace(/\/$/, "");
+  return window.location.origin;
+};
+
+export const BACKEND = getBackendUrl();
 export const API_BASE = `${BACKEND}/api`;
 
 export const api = axios.create({
@@ -29,8 +35,6 @@ export function getImageUrl(url) {
   if (url.startsWith("data:") || url.startsWith("http://") || url.startsWith("https://")) {
     return url;
   }
-  const backend = (process.env.REACT_APP_BACKEND_URL || "").replace(/\/$/, "");
   const normalizedUrl = url.startsWith("/") ? url : `/${url}`;
-  return `${backend}${normalizedUrl}`;
+  return `${BACKEND}${normalizedUrl}`;
 }
-

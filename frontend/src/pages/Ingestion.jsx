@@ -3,7 +3,7 @@ import { api, formatApiError } from "../lib/api";
 import { Copy, Power, PowerOff, Radio, ServerCog } from "lucide-react";
 import { toast } from "sonner";
 
-const BACKEND = process.env.REACT_APP_BACKEND_URL;
+const BACKEND = process.env.REACT_APP_BACKEND_URL || window.location.origin;
 
 export default function Ingestion() {
   const [info, setInfo] = useState(null);
