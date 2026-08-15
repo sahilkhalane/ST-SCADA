@@ -39,6 +39,7 @@ export default function App() {
         <Toaster theme="dark" position="top-right" />
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/mimics/view/:id" element={<Protected><MimicViewer /></Protected>} />
           <Route element={<Protected><ShellLayout /></Protected>}>
             <Route index element={<Dashboard />} />
             <Route path="/dashboard" element={<Dashboard />} />
@@ -46,7 +47,6 @@ export default function App() {
             <Route path="/trends" element={<Trends />} />
             <Route path="/reports" element={<Reports />} />
             <Route path="/mimics" element={<MimicList />} />
-            <Route path="/mimics/view/:id" element={<MimicViewer />} />
             <Route path="/mimics/edit/:id" element={<Protected roles={["super_admin","plant_admin","admin"]}><MimicEditor /></Protected>} />
             <Route path="/sites" element={<Protected roles={["super_admin","admin"]}><Sites /></Protected>} />
             <Route path="/devices" element={<Protected roles={["super_admin","plant_admin","admin"]}><Devices /></Protected>} />

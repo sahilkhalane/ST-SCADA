@@ -31,84 +31,96 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-[#0B0D0F]">
+    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-2 bg-[#0B0D0F] relative overflow-hidden scanline-overlay">
+      {/* Visual background elements */}
+      <div className="absolute inset-0 dot-grid pointer-events-none opacity-40 z-0" />
+      
       {/* Hero */}
-      <div className="relative hidden lg:block">
-        <img src={HERO} className="absolute inset-0 w-full h-full object-cover opacity-40" alt="" />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#0B0D0F] via-[#0B0D0F]/70 to-transparent" />
-        <div className="relative h-full flex flex-col justify-between p-12 z-10">
-          <div className="flex items-center gap-3">
-            <img src="/images/st-logo.png" className="text-[#00E5FF]" height="30" width="50" alt="ST-Scada Logo"></img>   
+      <div className="relative hidden lg:flex flex-col justify-between p-16 z-10 border-r border-[#2C3238]/40">
+        <img src={HERO} className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none" alt="" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#0B0D0F] via-[#0B0D0F]/90 to-transparent" />
+        
+        <div className="relative flex items-center gap-3">
+          <img src="/images/st-logo.png" className="text-[#00E5FF] drop-shadow-[0_0_8px_rgba(0,229,255,0.4)]" height="32" width="64" alt="ST-Scada Logo" />
+          <div className="font-heading font-black text-3xl tracking-tight">ST<span className="text-[#00E5FF] text-glow-accent">.SCADA</span></div>
+        </div>
 
-            <div className="font-heading font-black text-2xl tracking-tight">ST<span className="text-[#00E5FF]">.SCADA</span></div>
-          </div>
-          <div>
-            <div className="scada-label mb-3">CONTROL ROOM INTERFACE</div>
-            <h1 className="font-heading font-black text-5xl leading-[1.05] tracking-tight max-w-md">
-              Real-time visibility for every<span className="text-[#00E5FF]"> sensor.</span>
-            </h1>
-            <p className="text-[#9BA4B5] mt-5 max-w-md text-sm leading-relaxed">
-              Modbus, MQTT and OPC-UA ingest. Custom mimic diagrams per customer. Alarms that pulse before they bite.
-            </p>
-            <div className="grid grid-cols-3 gap-1 mt-10 max-w-md">
-              {[
-                ["1.2M+", "TAGS / DAY"],
-                ["99.99%", "UPTIME"],
-                ["< 250ms", "REFRESH"],
-              ].map(([k, v]) => (
-                <div key={v} className="scada-panel p-3">
-                  <div className="font-mono-metric text-xl text-[#E3E8EE]">{k}</div>
-                  <div className="scada-label mt-1">{v}</div>
-                </div>
-              ))}
-            </div>
+        <div className="relative mt-auto">
+          <div className="scada-label mb-3 text-[#00E5FF] tracking-[0.25em] text-glow-accent">CONTROL INTERFACE v1.0</div>
+          <h1 className="font-heading font-black text-6xl leading-[1.05] tracking-tight max-w-lg">
+            Real-time control for physical <span className="text-[#00E5FF] text-glow-accent">systems.</span>
+          </h1>
+          <p className="text-[#9BA4B5] mt-6 max-w-md text-sm leading-relaxed">
+            High-performance telemetry ingestion, custom mimic canvas diagrams, and real-time alert dispatching for modern plant operators.
+          </p>
+          
+          <div className="grid grid-cols-3 gap-3 mt-12 max-w-md">
+            {[
+              ["1.2M+", "TAGS / DAILY"],
+              ["99.999%", "TELEMETRY"],
+              ["< 250ms", "LATENCY"],
+            ].map(([k, v]) => (
+              <div key={v} className="bg-[#14171A]/70 border border-[#2C3238]/60 p-4 backdrop-blur-sm">
+                <div className="font-mono-metric text-2xl text-[#E3E8EE] font-semibold">{k}</div>
+                <div className="scada-label text-[8px] text-[#5A6573] mt-1.5">{v}</div>
+              </div>
+            ))}
           </div>
         </div>
       </div>
 
       {/* Form */}
-      <div className="flex items-center justify-center p-8">
-        <form onSubmit={submit} className="w-full max-w-sm" data-testid="login-form">
-          <div className="scada-label mb-2">SECURE ACCESS</div>
-          <h2 className="font-heading font-black text-3xl mb-1">Sign in to console</h2>
-          <p className="text-[#9BA4B5] text-sm mb-8">Operators and administrators only.</p>
+      <div className="flex items-center justify-center p-8 z-10 relative">
+        <div className="w-full max-w-md bg-[#14171A]/50 border border-[#2C3238] p-8 backdrop-blur-lg shadow-2xl relative">
+          <div className="absolute top-0 left-0 w-2 h-[1px] bg-[#00E5FF]" />
+          <div className="absolute top-0 left-0 w-[1px] h-2 bg-[#00E5FF]" />
+          <div className="absolute top-0 right-0 w-2 h-[1px] bg-[#00E5FF]" />
+          <div className="absolute top-0 right-0 w-[1px] h-2 bg-[#00E5FF]" />
+          
+          <form onSubmit={submit} className="w-full" data-testid="login-form">
+            <div className="scada-label text-[#00E5FF] text-glow-accent mb-2">SECURE CONSOLE GATEWAY</div>
+            <h2 className="font-heading font-black text-3xl mb-1 text-[#E3E8EE]">Operator Authentication</h2>
+            <p className="text-[#9BA4B5] text-xs mb-8">Authorization required. Unauthorized attempts are logged.</p>
 
-          <label className="scada-label block mb-2">Email</label>
-          <input
-            data-testid="email-input"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            className="w-full border bg-[#0B0D0F] px-3 py-2.5 text-sm font-mono-metric mb-5"
-          />
+            <div className="space-y-5">
+              <div>
+                <label className="scada-label block mb-2 text-[#9BA4B5] text-[10px]">Email Address</label>
+                <input
+                  data-testid="email-input"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  placeholder="name@scada.io"
+                  className="w-full border border-[#2C3238]/85 bg-[#0B0D0F]/80 px-4 py-3 text-sm font-mono-metric placeholder-[#5A6573]/60 focus:border-[#00E5FF] transition-all"
+                />
+              </div>
 
-          <label className="scada-label block mb-2">Password</label>
-          <input
-            data-testid="password-input"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            className="w-full border bg-[#0B0D0F] px-3 py-2.5 text-sm font-mono-metric mb-6"
-          />
+              <div>
+                <label className="scada-label block mb-2 text-[#9BA4B5] text-[10px]">Access Password</label>
+                <input
+                  data-testid="password-input"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  placeholder="••••••••"
+                  className="w-full border border-[#2C3238]/85 bg-[#0B0D0F]/80 px-4 py-3 text-sm font-mono-metric placeholder-[#5A6573]/60 focus:border-[#00E5FF] transition-all"
+                />
+              </div>
 
-          <button
-            type="submit"
-            data-testid="login-submit"
-            disabled={busy}
-            className="w-full bg-[#00E5FF] hover:bg-[#84FFFF] text-[#0B0D0F] font-mono-metric uppercase tracking-[0.2em] text-sm py-3 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
-          >
-            {busy && <Loader2 className="animate-spin" size={14} />}
-            Authenticate
-          </button>
-
-          {/* <div className="mt-8 scada-panel p-3 text-xs">
-            <div className="scada-label mb-2">DEMO CREDENTIALS</div>
-            <div className="font-mono-metric text-[#E3E8EE]">admin@scada.io / admin123</div>
-            <div className="font-mono-metric text-[#9BA4B5]">client@scada.io / client123</div>
-          </div> */}
-        </form>
+              <button
+                type="submit"
+                data-testid="login-submit"
+                disabled={busy}
+                className="w-full bg-[#00E5FF] hover:bg-[#84FFFF] text-[#0B0D0F] font-mono-metric uppercase tracking-[0.2em] font-semibold text-xs py-3.5 transition-all duration-300 disabled:opacity-60 flex items-center justify-center gap-2 shadow-[0_4px_20px_rgba(0,229,255,0.15)] hover:shadow-[0_4px_24px_rgba(132,255,255,0.3)]"
+              >
+                {busy && <Loader2 className="animate-spin" size={14} />}
+                Authenticate Terminal
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );

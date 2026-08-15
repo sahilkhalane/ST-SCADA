@@ -305,7 +305,7 @@ class TestImageUpload:
         assert r.status_code == 200, f"{r.status_code} {r.text}"
         j = r.json()
         assert "id" in j and "url" in j
-        assert j["url"].startswith("data:image/")
+        assert j["url"].startswith("/api/images/")
 
     def test_reject_non_image(self, super_admin):
         r = requests.post(f"{API}/upload/image",

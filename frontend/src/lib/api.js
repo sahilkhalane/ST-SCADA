@@ -23,3 +23,14 @@ export function formatApiError(err) {
     return d.map((e) => (e?.msg ? e.msg : JSON.stringify(e))).join(" ");
   return JSON.stringify(d);
 }
+
+export function getImageUrl(url) {
+  if (!url) return "";
+  if (url.startsWith("data:") || url.startsWith("http://") || url.startsWith("https://")) {
+    return url;
+  }
+  const backend = (process.env.REACT_APP_BACKEND_URL || "").replace(/\/$/, "");
+  const normalizedUrl = url.startsWith("/") ? url : `/${url}`;
+  return `${backend}${normalizedUrl}`;
+}
+

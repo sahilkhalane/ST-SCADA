@@ -2,18 +2,20 @@ import React from "react";
 
 export function DataTable({ columns, rows, actions, testId }) {
   return (
-    <div className="scada-panel" data-testid={testId}>
-      <div className="grid border-b border-[#2C3238] scada-label" style={{ gridTemplateColumns: `${columns.map(c => c.w || "1fr").join(" ")} 140px` }}>
-        {columns.map((c) => <div key={c.key} className="px-4 py-3">{c.label}</div>)}
-        <div className="px-4 py-3 text-right">ACTIONS</div>
-      </div>
-      {rows.length === 0 && <div className="text-center py-10 text-[#5A6573] font-mono-metric text-sm">No records</div>}
-      {rows.map((r) => (
-        <div key={r.id} className="grid border-b border-[#2C3238]/60 items-center hover:bg-[#1E2226]/40" style={{ gridTemplateColumns: `${columns.map(c => c.w || "1fr").join(" ")} 140px` }}>
-          {columns.map((c) => <div key={c.key} className="px-4 py-3 text-sm">{c.render ? c.render(r) : r[c.key]}</div>)}
-          <div className="px-4 py-3 flex gap-1 justify-end">{actions?.(r)}</div>
+    <div className="overflow-x-auto w-full scada-panel" data-testid={testId}>
+      <div className="min-w-[640px]">
+        <div className="grid border-b border-[#2C3238] scada-label" style={{ gridTemplateColumns: `${columns.map(c => c.w || "1fr").join(" ")} 140px` }}>
+          {columns.map((c) => <div key={c.key} className="px-4 py-3">{c.label}</div>)}
+          <div className="px-4 py-3 text-right">ACTIONS</div>
         </div>
-      ))}
+        {rows.length === 0 && <div className="text-center py-10 text-[#5A6573] font-mono-metric text-sm">No records</div>}
+        {rows.map((r) => (
+          <div key={r.id} className="grid border-b border-[#2C3238]/60 items-center hover:bg-[#1E2226]/40" style={{ gridTemplateColumns: `${columns.map(c => c.w || "1fr").join(" ")} 140px` }}>
+            {columns.map((c) => <div key={c.key} className="px-4 py-3 text-sm">{c.render ? c.render(r) : r[c.key]}</div>)}
+            <div className="px-4 py-3 flex gap-1 justify-end">{actions?.(r)}</div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

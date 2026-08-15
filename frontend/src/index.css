@@ -65,14 +65,25 @@ html, body, #root {
 
 /* Custom utility classes */
 .scada-panel {
-    background: #14171A;
-    border: 1px solid #2C3238;
+    background: rgba(20, 23, 26, 0.65);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(44, 50, 56, 0.6);
     border-radius: 0;
+    box-shadow: 0 8px 24px 0 rgba(0, 0, 0, 0.4);
+    transition: border-color 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
+}
+.scada-panel:hover {
+    border-color: rgba(0, 229, 255, 0.3);
+    box-shadow: 0 8px 32px 0 rgba(0, 229, 255, 0.05);
 }
 .scada-panel-strong {
-    background: #1E2226;
-    border: 1px solid #2C3238;
+    background: rgba(30, 34, 38, 0.85);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(44, 50, 56, 0.8);
     border-radius: 0;
+    box-shadow: 0 12px 36px 0 rgba(0, 0, 0, 0.6), inset 0 0 20px rgba(0, 229, 255, 0.03);
 }
 .scada-label {
     font-family: 'IBM Plex Mono', monospace;
@@ -82,6 +93,12 @@ html, body, #root {
     color: #9BA4B5;
 }
 
+/* Neon text & status glows */
+.text-glow-accent { text-shadow: 0 0 8px rgba(0, 229, 255, 0.6); }
+.text-glow-normal { text-shadow: 0 0 8px rgba(0, 230, 118, 0.6); }
+.text-glow-warning { text-shadow: 0 0 8px rgba(255, 179, 0, 0.6); }
+.text-glow-critical { text-shadow: 0 0 8px rgba(255, 59, 48, 0.6); }
+
 /* Status borders & pulse */
 .status-normal { border-left: 3px solid var(--status-normal); }
 .status-warning { border-left: 3px solid var(--status-warning); }
@@ -89,42 +106,55 @@ html, body, #root {
 .status-offline { border-left: 3px solid var(--status-offline); }
 
 @keyframes alarmPulse {
-    0%, 100% { box-shadow: inset 0 0 0 1px rgba(255,59,48,0.4); }
-    50% { box-shadow: inset 0 0 0 2px rgba(255,59,48,0.9), 0 0 12px rgba(255,59,48,0.4); }
+    0%, 100% { 
+        box-shadow: inset 0 0 0 1px rgba(255,59,48,0.2);
+        border-color: rgba(255, 59, 48, 0.4);
+    }
+    50% { 
+        box-shadow: inset 0 0 16px rgba(255,59,48,0.4), 0 0 12px rgba(255,59,48,0.25);
+        border-color: rgba(255, 59, 48, 0.95);
+    }
 }
 .alarm-critical-pulse { animation: alarmPulse 1.4s ease-in-out infinite; }
 
 @keyframes valueFlash {
-    0% { background-color: rgba(0,229,255,0.18); }
+    0% { background-color: rgba(0,229,255,0.25); }
     100% { background-color: transparent; }
 }
 .value-flash { animation: valueFlash 350ms ease-out; }
 
 .dot-grid {
-    background-image: radial-gradient(rgba(44,50,56,0.6) 1px, transparent 1px);
-    background-size: 16px 16px;
+    background-image: radial-gradient(rgba(0, 229, 255, 0.1) 1.5px, transparent 1.5px);
+    background-size: 20px 20px;
 }
 
 /* Scrollbar */
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track { background: #14171A; }
-::-webkit-scrollbar-thumb { background: #2C3238; }
-::-webkit-scrollbar-thumb:hover { background: #00E5FF; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: rgba(20, 23, 26, 0.85); }
+::-webkit-scrollbar-thumb { background: rgba(44, 50, 56, 0.8); }
+::-webkit-scrollbar-thumb:hover { 
+    background: #00E5FF; 
+    box-shadow: 0 0 8px #00E5FF;
+}
 
 /* Inputs */
 input, textarea, select {
-    background: #0B0D0F !important;
-    border-color: #2C3238 !important;
+    background: rgba(11, 13, 15, 0.75) !important;
+    border-color: rgba(44, 50, 56, 0.8) !important;
     color: #E3E8EE !important;
     border-radius: 0 !important;
+    transition: border-color 0.2s, box-shadow 0.2s;
 }
 input:focus, textarea:focus, select:focus {
     border-color: #00E5FF !important;
     outline: none !important;
-    box-shadow: 0 0 0 1px #00E5FF !important;
+    box-shadow: 0 0 12px rgba(0, 229, 255, 0.2) !important;
 }
 
-button { border-radius: 0 !important; }
+button { 
+    border-radius: 0 !important;
+    transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
 
 /* Selection */
-::selection { background: #00E5FF; color: #0B0D0F; }
+::selection { background: rgba(0, 229, 255, 0.3); color: #E3E8EE; }

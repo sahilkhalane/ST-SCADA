@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
-import { api, formatApiError } from "../lib/api";
+import { api, formatApiError, getImageUrl } from "../lib/api";
 import { ArrowLeft, Save, Trash2, Plus, Gauge, Activity, Lightbulb, BarChart3, Image as ImageIcon, Eye } from "lucide-react";
 import { toast } from "sonner";
 const WIDGET_KINDS = [
@@ -161,7 +161,7 @@ export default function MimicEditor() {
 
   return (
     <div className="space-y-4" onMouseMove={onMouseMove} onMouseUp={onMouseUp}>
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <Link to="/mimics" className="text-[#9BA4B5] hover:text-[#E3E8EE]"><ArrowLeft size={18} /></Link>
           <div>
@@ -170,14 +170,14 @@ export default function MimicEditor() {
           </div>
         </div>
         <div className="flex gap-1">
-          <Link to={`/mimics/view/${id}`} className="border border-[#2C3238] text-[#9BA4B5] hover:text-[#E3E8EE] hover:border-[#E3E8EE] px-3 py-2 font-mono-metric uppercase tracking-wider text-xs flex items-center gap-2"><Eye size={12} /> Preview</Link>
+          <Link to={`/mimics/view/${id}`} target="_blank" rel="noopener noreferrer" className="border border-[#2C3238] text-[#9BA4B5] hover:text-[#E3E8EE] hover:border-[#E3E8EE] px-3 py-2 font-mono-metric uppercase tracking-wider text-xs flex items-center gap-2"><Eye size={12} /> Preview</Link>
           <button onClick={save} data-testid="save-mimic-btn" className="border border-[#00E5FF] text-[#00E5FF] hover:bg-[#00E5FF]/10 px-4 py-2 font-mono-metric uppercase tracking-wider text-xs flex items-center gap-2"><Save size={12} /> Save</button>
         </div>
       </div>
 
       <div className="grid grid-cols-12 gap-1">
         {/* Toolbox */}
-        <div className="col-span-2 scada-panel p-3 space-y-3">
+        <div className="col-span-12 md:col-span-4 lg:col-span-2 scada-panel p-3 space-y-3">
           <div className="scada-label">WIDGETS</div>
           <div className="space-y-1">
             {WIDGET_KINDS.map(k => (
@@ -214,7 +214,7 @@ export default function MimicEditor() {
                       setMimic((m) => ({ ...m, background_url: data.url, bg_width: img.naturalWidth, bg_height: img.naturalHeight }));
                       toast.success(`Image ${img.naturalWidth}×${img.naturalHeight} uploaded`);
                     };
-                    img.src = data.url;
+                    img.src = getImageUrl(data.url);
                   } catch (err) { toast.error(formatApiError(err)); }
                 };
                 reader.readAsDataURL(file);
@@ -239,7 +239,7 @@ export default function MimicEditor() {
         </div>
 
         {/* Canvas */}
-        <div className="col-span-8">
+        <div className="col-span-12 md:col-span-8 lg:col-span-8">
           <div className="w-full max-h-[75vh] overflow-auto border border-[#2C3238]">
             <div
               ref={canvasRef}
@@ -251,7 +251,7 @@ export default function MimicEditor() {
                 height: mimic.bg_height ? `${mimic.bg_height}px` : "900px",
                 backgroundColor: "#0B0D0F",
                 backgroundImage: mimic.background_url
-                  ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${mimic.background_url})`
+                  ? `linear-gradient(rgba(11,13,15,${mimic.bg_opacity ?? 0.55}), rgba(11,13,15,${mimic.bg_opacity ?? 0.55})), url(${getImageUrl(mimic.background_url)})`
                   : "none",
                 backgroundRepeat: "no-repeat",
                 backgroundSize: mimic.bg_width ? `${mimic.bg_width}px ${mimic.bg_height}px` : "cover",
@@ -272,7 +272,7 @@ export default function MimicEditor() {
         </div>
 
         {/* Properties */}
-        <div className="col-span-2 scada-panel p-3">
+        <div className="col-span-12 md:col-span-12 lg:col-span-2 scada-panel p-3">
           <div className="scada-label mb-2">PROPERTIES</div>
           {!selectedW ? (
             <div className="text-[#5A6573] text-xs font-mono-metric">Select a widget</div>

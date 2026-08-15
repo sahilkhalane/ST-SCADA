@@ -85,7 +85,7 @@ export default function Reports() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div className="scada-label">DATA EXPORT</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Reports</h1>
@@ -151,7 +151,7 @@ export default function Reports() {
 
       <div className="scada-panel overflow-x-auto">
         {scope === "single" ? (
-          <>
+          <div className="min-w-[600px]">
             <div className="grid grid-cols-12 px-4 py-3 border-b border-[#2C3238] scada-label sticky top-0 bg-[#14171A]">
               <div className="col-span-5">TIMESTAMP</div>
               <div className="col-span-3">VALUE</div>
@@ -168,7 +168,7 @@ export default function Reports() {
               </div>
             ))}
             {rows.length > 500 && <div className="px-4 py-2 text-center text-[#5A6573] font-mono-metric text-[10px]">Showing latest 500 of {rows.length}. Download CSV for full export.</div>}
-          </>
+          </div>
         ) : (
           <div>
             {!allData && <div className="px-4 py-10 text-center text-[#5A6573] font-mono-metric text-sm"><Layers className="inline mr-2" size={14} /> Choose a date range and click GENERATE to build a consolidated report</div>}

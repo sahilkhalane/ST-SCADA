@@ -15,7 +15,7 @@ function TagCard({ tag }) {
   const [history, setHistory] = useState([]);
   const prevValue = useRef(tag.current_value);
   const [flash, setFlash] = useState(false);
-
+ 
   useEffect(() => {
     if (prevValue.current !== tag.current_value) {
       setFlash(true);
@@ -25,28 +25,35 @@ function TagCard({ tag }) {
       return () => clearTimeout(t);
     }
   }, [tag.current_value]);
-
+ 
   const color = tag.current_status === "critical" ? "#FF3B30"
     : tag.current_status === "warning" ? "#FFB300" : "#00E676";
-
+ 
   const statusClass = `status-${tag.current_status || "normal"}`;
   const pulseClass = tag.current_status === "critical" ? "alarm-critical-pulse" : "";
-
+ 
   return (
-    <div className={`scada-panel p-4 ${statusClass} ${pulseClass} ${flash ? "value-flash" : ""}`} data-testid={`tag-card-${tag.id}`}>
+    <div className={`scada-panel p-4 relative overflow-hidden ${statusClass} ${pulseClass} ${flash ? "value-flash" : ""}`} data-testid={`tag-card-${tag.id}`}>
       <div className="flex items-start justify-between mb-2">
         <div className="min-w-0">
-          <div className="scada-label truncate">{tag.name}</div>
-          <div className="text-[10px] text-[#5A6573] font-mono-metric uppercase mt-0.5">{tag.tag_type}</div>
+          <div className="scada-label truncate text-[9px]">{tag.name}</div>
+          <div className="text-[9px] text-[#5A6573] font-mono-metric uppercase mt-0.5 tracking-wider">{tag.tag_type}</div>
         </div>
-        <div className="w-2 h-2 rounded-full mt-1" style={{ background: color }} />
+        <div className="relative flex h-2 w-2 mt-1">
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75" style={{ backgroundColor: color }}></span>
+          <span className="relative inline-flex rounded-full h-2 w-2" style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }}></span>
+        </div>
       </div>
       <div className="flex items-end justify-between mt-3">
         <div>
-          <div className="font-mono-metric text-3xl text-[#E3E8EE]" data-testid={`tag-value-${tag.id}`}>
+          <div 
+            className="font-mono-metric text-3xl font-bold tracking-tight" 
+            style={{ color: tag.current_status ? color : "#E3E8EE", textShadow: tag.current_status ? `0 0 8px ${color}60` : "none" }}
+            data-testid={`tag-value-${tag.id}`}
+          >
             {tag.tag_type === "digital" ? (tag.current_value >= 0.5 ? "ON" : "OFF") : tag.current_value?.toFixed?.(2) ?? "—"}
           </div>
-          <div className="text-[10px] text-[#9BA4B5] font-mono-metric mt-1">{tag.unit}</div>
+          <div className="text-[9px] text-[#9BA4B5] font-mono-metric mt-1">{tag.unit}</div>
         </div>
         <div className="h-10 w-24 -mr-2">
           {history.length > 1 && (
@@ -54,7 +61,7 @@ function TagCard({ tag }) {
               <AreaChart data={history}>
                 <defs>
                   <linearGradient id={`g-${tag.id}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={color} stopOpacity={0.6} />
+                    <stop offset="0%" stopColor={color} stopOpacity={0.4} />
                     <stop offset="100%" stopColor={color} stopOpacity={0} />
                   </linearGradient>
                 </defs>
@@ -109,7 +116,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div className="scada-label">CONTROL DASHBOARD</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Live Operations</h1>
@@ -129,12 +136,17 @@ export default function Dashboard() {
       {/* Summary */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-1">
         {STAT_CARDS.map((c) => (
-          <div key={c.key} className="scada-panel p-5" data-testid={`stat-${c.key}`}>
+          <div key={c.key} className="scada-panel p-5 relative overflow-hidden" data-testid={`stat-${c.key}`}>
+            <div className="absolute top-0 left-0 w-8 h-[1px]" style={{ backgroundColor: c.color }} />
+            <div className="absolute top-0 left-0 w-[1px] h-8" style={{ backgroundColor: c.color }} />
             <div className="flex items-center justify-between">
-              <div className="scada-label">{c.label}</div>
-              <c.icon size={16} style={{ color: c.color }} />
+              <div className="scada-label text-[9px]">{c.label}</div>
+              <c.icon size={14} style={{ color: c.color }} />
             </div>
-            <div className="font-mono-metric text-4xl mt-3" style={{ color: c.color }}>
+            <div 
+              className="font-mono-metric text-4xl mt-3 font-bold tracking-tight" 
+              style={{ color: c.color, textShadow: `0 0 10px ${c.color}50` }}
+            >
               {summary?.[c.key] ?? "—"}
             </div>
           </div>

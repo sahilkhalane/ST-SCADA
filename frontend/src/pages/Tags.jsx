@@ -56,7 +56,7 @@ export default function Tags() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-end">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div className="scada-label">SENSOR CONFIGURATION</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Tags</h1>

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, formatApiError } from "../lib/api";
+import { api, formatApiError, getImageUrl } from "../lib/api";
 import { Modal, Field, inputCls, PrimaryBtn, GhostBtn, DangerBtn } from "../components/DataTable";
 import SiteSelector, { useSiteSelector } from "../components/SiteSelector";
 import { useAuth } from "../context/AuthContext";
@@ -40,10 +40,10 @@ export default function MimicList() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-end">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div className="scada-label">PLANT VISUALIZATION</div>
-          {/* <h1 className="font-heading font-black text-4xl tracking-tighter">Mimic Diagrams</h1> */}
+          <h1 className="font-heading font-black text-4xl tracking-tighter">Mimic Diagrams</h1>
         </div>
         {isAdmin && (
           <div className="flex items-center gap-3">
@@ -62,7 +62,7 @@ export default function MimicList() {
         )}
         {rows.map(m => (
           <div key={m.id} className="scada-panel p-0 group" data-testid={`mimic-card-${m.id}`}>
-            <div className="h-40 border-b border-[#2C3238] relative overflow-hidden dot-grid" style={m.background_url ? { background: `#0B0D0F url(${m.background_url}) center/cover` } : {}}>
+            <div className="h-40 border-b border-[#2C3238] relative overflow-hidden dot-grid" style={m.background_url ? { background: `#0B0D0F url(${getImageUrl(m.background_url)}) center/cover` } : {}}>
               <div className="absolute inset-0 bg-[#0B0D0F]/60" />
               <div className="absolute bottom-2 right-2 font-mono-metric text-[10px] text-[#9BA4B5]">{m.widgets?.length || 0} WIDGETS</div>
             </div>
@@ -70,7 +70,7 @@ export default function MimicList() {
               <div className="font-heading font-bold text-lg truncate">{m.name}</div>
               <div className="scada-label">{siteName(m.site_id)}</div>
               <div className="flex gap-1 mt-3">
-                <Link to={`/mimics/view/${m.id}`} className="flex-1"><GhostBtn data-testid={`view-mimic-${m.id}`}><Eye className="inline mr-1" size={11} /> View</GhostBtn></Link>
+                <Link to={`/mimics/view/${m.id}`} target="_blank" rel="noopener noreferrer" className="flex-1"><GhostBtn data-testid={`view-mimic-${m.id}`}><Eye className="inline mr-1" size={11} /> View</GhostBtn></Link>
                 {isAdmin && <Link to={`/mimics/edit/${m.id}`}><GhostBtn data-testid={`edit-mimic-${m.id}`}><Pencil className="inline mr-1" size={11} /> Edit</GhostBtn></Link>}
                 {isAdmin && <DangerBtn data-testid={`del-mimic-${m.id}`} onClick={() => remove(m.id)}>Del</DangerBtn>}
               </div>

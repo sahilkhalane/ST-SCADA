@@ -72,7 +72,7 @@ export default function Trends() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-end justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div className="scada-label">HISTORICAL ANALYSIS</div>
           <h1 className="font-heading font-black text-4xl tracking-tighter">Trends</h1>
@@ -136,15 +136,27 @@ export default function Trends() {
             <div className="h-[420px]">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={data}>
-                  <CartesianGrid stroke="#2C3238" strokeDasharray="2 4" />
+                  <CartesianGrid stroke="#2C3238" strokeDasharray="3 3" opacity={0.3} />
                   <XAxis dataKey="ts" stroke="#5A6573" tick={{ fontSize: 10, fontFamily: "IBM Plex Mono" }} interval="preserveStartEnd" minTickGap={50} />
                   <YAxis stroke="#5A6573" tick={{ fontSize: 10, fontFamily: "IBM Plex Mono" }} domain={["auto", "auto"]} />
-                  <Tooltip contentStyle={{ background: "#0B0D0F", border: "1px solid #2C3238", borderRadius: 0, fontFamily: "IBM Plex Mono", fontSize: 12 }}
-                    formatter={(v, key) => [v, tagById[key]?.name || key]} />
+                  <Tooltip 
+                    contentStyle={{ 
+                      background: "rgba(20, 23, 26, 0.85)", 
+                      backdropFilter: "blur(12px)",
+                      border: "1px solid rgba(0, 229, 255, 0.3)", 
+                      borderRadius: 0, 
+                      fontFamily: "IBM Plex Mono", 
+                      fontSize: 11,
+                      boxShadow: "0 8px 32px 0 rgba(0, 0, 0, 0.5)"
+                    }}
+                    itemStyle={{ color: "#E3E8EE" }}
+                    labelStyle={{ color: "#00E5FF", fontWeight: "bold" }}
+                    formatter={(v, key) => [v, tagById[key]?.name || key]} 
+                  />
                   <Legend wrapperStyle={{ fontFamily: "IBM Plex Mono", fontSize: 10 }}
                     formatter={(value) => tagById[value]?.name || value} />
                   {selected.map((id, i) => (
-                    <Line key={id} type="monotone" dataKey={id} stroke={PALETTE[i % 8]} strokeWidth={2} dot={false} isAnimationActive={false} connectNulls />
+                    <Line key={id} type="monotone" dataKey={id} stroke={PALETTE[i % 8]} strokeWidth={2.5} dot={false} isAnimationActive={false} connectNulls />
                   ))}
                 </LineChart>
               </ResponsiveContainer>
