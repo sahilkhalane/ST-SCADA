@@ -77,16 +77,16 @@ export default function AppShell({ children }) {
       {/* Sidebar Aside */}
       <aside
         className={`border-r border-[#2C3238] bg-[#14171A]/80 backdrop-blur-md flex flex-col h-screen shrink-0 transition-all duration-300 ease-in-out z-50
-          fixed inset-y-0 left-0 USD
-isCollapsed ? "md:w-16" : "md:w-64"}
+          fixed inset-y-0 left-0
+          ${isCollapsed ? "md:w-16" : "md:w-64"}
           ${isMobileOpen ? "translate-x-0 w-64" : "-translate-x-full md:translate-x-0"}
         `}
         data-testid="sidebar"
       >
-        <div className={`h-14 flex items-center border-b border-[#2C3238] gap-3 USDisCollapsed ? "px-1 justify-center" : "px-4"}`}>
+        <div className={`h-14 flex items-center border-b border-[#2C3238] gap-3 ${isCollapsed ? "px-1 justify-center" : "px-4"}`}>
           <img className="text-[#00E5FF]" height="28" width="56" alt="ST-Scada Logo" src="/images/st-logo.png" />
-          <div className={`transition-opacity duration-300 USDisCollapsed ? "md:hidden" : ""}`}>
-            <div className="font-heading font-black text-base leading-none">ST<span className="text-[#00E5FF]">.SCADA</span></div> 
+          <div className={`transition-opacity duration-300 ${isCollapsed ? "md:hidden" : ""}`}>
+            <div className="font-heading font-black text-base leading-none">ST<span className="text-[#00E5FF]">.SCADA</span></div>
             <div className="scada-label leading-none mt-1 text-[8px] text-[#5A6573]">v1.0 // industrial</div>
           </div>
         </div>
@@ -98,7 +98,7 @@ isCollapsed ? "md:w-16" : "md:w-64"}
               data-testid={it.testId}
               onClick={() => setIsMobileOpen(false)}
               className={({ isActive }) =>
-                `flex items-center border-l-2 transition-all duration-200 USDisCollapsed ? "px-0 justify-center h-12" : "px-5 py-3 gap-3"
+                `flex items-center border-l-2 transition-all duration-200 ${isCollapsed ? "px-0 justify-center h-12" : "px-5 py-3 gap-3"
                 } ${isActive
                   ? "text-[#00E5FF] bg-gradient-to-r from-[#00E5FF]/10 to-transparent border-[#00E5FF] text-glow-accent"
                   : "text-[#9BA4B5] hover:text-[#E3E8EE] hover:bg-[#1E2226]/40 border-transparent hover:border-[#00E5FF]/30"
@@ -107,7 +107,7 @@ isCollapsed ? "md:w-16" : "md:w-64"}
               end={it.to === "/dashboard"}
             >
               <it.icon size={15} />
-              <span className={`font-mono-metric uppercase tracking-wider text-[0.7rem] transition-all duration-200 USDisCollapsed ? "md:hidden" : ""}`}>{it.label}</span>
+              <span className={`font-mono-metric uppercase tracking-wider text-[0.7rem] transition-all duration-200 ${isCollapsed ? "md:hidden" : ""}`}>{it.label}</span>
             </NavLink>
           ))}
         </nav>
