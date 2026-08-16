@@ -86,7 +86,7 @@ isCollapsed ? "md:w-16" : "md:w-64"}
         <div className={`h-14 flex items-center border-b border-[#2C3238] gap-3 USDisCollapsed ? "px-1 justify-center" : "px-4"}`}>
           <img className="text-[#00E5FF]" height="28" width="56" alt="ST-Scada Logo" src="/images/st-logo.png" />
           <div className={`transition-opacity duration-300 USDisCollapsed ? "md:hidden" : ""}`}>
-            {/* <div className="font-heading font-black text-base leading-none">ST<span className="text-[#00E5FF]">.SCADA</span></div> */}
+            <div className="font-heading font-black text-base leading-none">ST<span className="font-heading font-black text-base leading-none">.SCADA</span></div> 
             <div className="scada-label leading-none mt-1 text-[8px] text-[#5A6573]">v1.0 // industrial</div>
           </div>
         </div>
