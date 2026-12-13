@@ -2,10 +2,15 @@
 
 import hashlib
 import zlib
+from datetime import datetime, timedelta, UTC
+from bson import ObjectId
+from pymongo.read_concern import ReadConcern
+
 from bson import decode_iter
-from bson.raw_bson import RawBSONDocument
 from bson.codec_options import CodecOptions
-from app.database.db import engine, run, scalar, rows
+from bson.raw_bson import RawBSONDocument
+
+from app.database.db import engine, rows, run, scalar
 from app.database.shadow import COLLECTIONS, report
 
 
@@ -33,8 +38,26 @@ async def snapshot(src):
             c,
             """create table st_snapshot.manifest(name text primary key,n bigint,sha text,ts timestamptz default now())""",
         )
-        with src.client.start_session(snapshot=True) as session:
-            for name in COLLECTIONS:
+        # V1 never updates historical rows. Watch for deletion, mutation or backdated
+        # ObjectIds while copying the stable prefix. All current data is read at one cluster time.
+        cutoff = ObjectId.from_datetime(datetime.now(UTC) - timedelta(hours=1))
+        prefix = {"_id": {"$lt": cutoff}}
+        readings = src.readings.with_options(read_concern=ReadConcern("majority"))
+        guard = [
+            {
+                "$match": {
+                    "$or": [
+                        {"operationType": {"$ne": "insert"}},
+                        {"documentKey._id": {"$lt": cutoff}},
+                    ]
+                }
+            }
+        ]
+        with readings.watch(guard, max_await_time_ms=500) as changes:
+
+            async def capture(
+                name, where, session=None, seq=0, count=0, digest=None, final=True
+            ):
                 fields = None
                 if name == "ingest_log":
                     fields = dict.fromkeys(
@@ -42,14 +65,15 @@ async def snapshot(src):
                     )
                 if name == "settings":
                     fields = {"id": 1, "simulator_enabled": 1}
-                collection = src[name].with_options(
+                collection = (
+                    readings if name == "readings" else src[name]
+                ).with_options(
                     codec_options=CodecOptions(document_class=RawBSONDocument)
                 )
                 cursor = collection.find(
-                    {}, fields, session=session, batch_size=12000
+                    where, fields, session=session, batch_size=30000
                 ).sort("_id", 1)
-                digest = hashlib.sha256()
-                count = seq = 0
+                digest = digest or hashlib.sha256()
                 batch = []
 
                 async def flush():
@@ -78,6 +102,8 @@ async def snapshot(src):
                             await flush()
                     if batch:
                         await flush()
+                if not final:
+                    return seq, count, digest
                 await run(
                     c,
                     "insert into st_snapshot.manifest(name,n,sha) values(:k,:n,:h)",
@@ -86,6 +112,22 @@ async def snapshot(src):
                     h=digest.hexdigest(),
                 )
                 report("snapshot", collection=name, count=count)
+
+            report("prefix_started")
+            seq, n, digest = await capture("readings", prefix, final=False)
+            report("prefix", count=n)
+            with src.client.start_session(snapshot=True) as session:
+                for name in COLLECTIONS:
+                    if name != "readings":
+                        await capture(name, {}, session)
+                await capture(
+                    "readings", {"_id": {"$gte": cutoff}}, session, seq, n, digest
+                )
+                actual = readings.count_documents(prefix, hint="_id_", session=session)
+                report("prefix_count", expected=n, observed=actual)
+                verify(actual == n)
+                verify(changes.try_next() is None and changes.alive)
+                report("prefix_unchanged")
         verify(
             await scalar(c, "select n>0 from st_snapshot.manifest where name='users'")
         )

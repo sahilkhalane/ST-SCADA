@@ -1,11 +1,12 @@
 """Private one-shot job. Only read operations against V1. Emit aggregate evidence only."""
 
 import asyncio
-import os
-import logging
 import json
+import logging
+import os
 import sys
 from collections import Counter
+
 from pymongo import MongoClient
 
 COLLECTIONS = (
@@ -148,6 +149,8 @@ async def run():
         serverSelectionTimeoutMS=18000,
         appname="ST2-ReadOnly",
         retryWrites=False,
+        compressors="zlib",
+        zlibCompressionLevel=2,
     ) as client:
         source = client[os.environ["DB_NAME"]]
         if stage == "inventory":
@@ -156,6 +159,37 @@ async def run():
             from app.database.archive import snapshot
 
             await snapshot(source)
+        elif stage in ("apply", "catchup", "check"):
+            from app.database.catchup import catchup, check
+            from app.database.db import engine
+
+            if stage == "apply":
+                from alembic import command
+                from alembic.config import Config
+
+                # Initialize only a target carrying the verified source manifest.
+                from app.database.db import scalar
+                from app.database.migrate import Frozen, migrate
+
+                async with engine.begin() as c:
+                    if not await scalar(
+                        c, "select count(*)=10 from st_snapshot.manifest"
+                    ):
+                        raise ValueError("Missing input")
+                await engine.dispose()
+                await asyncio.to_thread(command.upgrade, Config("alembic.ini"), "head")
+                await engine.dispose()
+                async with engine.begin() as c:
+                    frozen = await Frozen().load(c)
+                report("dry_start")
+                dry = await migrate(frozen)
+                report("dry_rolled_back", counts=dry)
+                result = await migrate(frozen, True)
+                report("committed", counts=result)
+            if stage != "check":
+                await catchup(source)
+            await check()
+            await engine.dispose()
         else:
             raise ValueError("Unknown stage")
     report("complete")
@@ -168,10 +202,15 @@ if __name__ == "__main__":
     except Exception as exc:
         # Never log the exception text or the source document.
         tb = exc.__traceback__
-        while tb.tb_next and "/app/database/" in tb.tb_next.tb_frame.f_code.co_filename:
+        while tb.tb_next and "/app/" in tb.tb_next.tb_frame.f_code.co_filename:
             tb = tb.tb_next
         report(
             "stopped",
+            file=os.path.basename(tb.tb_frame.f_code.co_filename),
+            errors=[(x["type"], x["loc"]) for x in exc.errors()][:3]
+            if type(exc).__name__ == "ValidationError"
+            else None,
+            sqlstate=getattr(getattr(exc, "orig", None), "sqlstate", None),
             kind=type(exc).__name__,
             code=getattr(exc, "code", None),
             step=tb.tb_frame.f_code.co_name,

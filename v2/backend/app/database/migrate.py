@@ -6,12 +6,14 @@ import logging
 import os
 from itertools import islice
 
+from bson import ObjectId
 from pymongo import MongoClient
 from sqlalchemy import text
 
 from app.api.mimics import asset, decode, persist
-from app.database.db import engine, js, now, run, scalar, uid
+from app.database.db import engine, js, now, one, rows, run, scalar, uid
 from app.database.partitions import create
+from app.database.shadow import report
 from app.repositories.config import site, store
 from app.schemas.inputs import Device, Site, Tag
 from app.services.timestamps import parse
@@ -36,6 +38,54 @@ def stamp(item, name="ts"):
 def require(valid, what):
     if not valid:
         raise ValueError(what)
+
+
+async def reading_batches(source, c):
+    if isinstance(source, Frozen):
+        from app.database.archive import blocks
+
+        async for block in blocks(c, "readings"):
+            yield block
+    else:
+        for batch in chunked(source.readings.find().batch_size(5000)):
+            yield batch
+
+
+class Documents(list):
+    def count_documents(self, query):
+        return len(self)
+
+    def find(self):
+        return iter(self)
+
+    def find_one(self, query):
+        return next(
+            (x for x in self if all(x.get(k) == v for k, v in query.items())), None
+        )
+
+
+class Frozen:
+    """Only configuration documents are held in memory. Stream readings from the checked archive."""
+
+    def __getitem__(self, k):
+        return getattr(self, k)
+
+    async def load(self, c):
+        from app.database.archive import COLLECTIONS, blocks
+
+        for name in COLLECTIONS:
+            if name == "readings":
+                n = await scalar(
+                    c, "select n from st_snapshot.manifest where name='readings'"
+                )
+                self.readings = Documents()
+                self.readings.count_documents = lambda q, n=n: n
+            else:
+                docs = Documents()
+                async for chunk in blocks(c, name):
+                    docs.extend(chunk)
+                setattr(self, name, docs)
+        return self
 
 
 async def transfer(source, c):
@@ -66,11 +116,8 @@ async def transfer(source, c):
     tags = {}
     assets = {}
     mirrors = 0
-    sim = bool(
-        (source.settings.find_one({"id": "global"}) or {}).get(
-            "simulator_enabled", False
-        )
-    )
+    # A production import must never start simulated acquisition.
+    sim = False
     for r in source.sites.find():
         i = r["id"]
         sites.add(i)
@@ -196,6 +243,8 @@ async def transfer(source, c):
         == 0,
         "Image checksum mismatch",
     )
+    acknowledged = 0
+    alarm_rows, acks, events = [], [], []
     for r in source.alarms.find():
         s = r["site_id"]
         i = r["id"]
@@ -204,73 +253,168 @@ async def transfer(source, c):
         )
         if r["tag_id"] not in tags:
             log.warning("Historical alarm references removed tag %s", i)
-        await run(
-            c,
-            """insert into alarms(id,site_id,tag_id,tag_name,unit,ts,value,severity,message,active,cleared_at,equipment)
-  values(:i,:s,:t,:n,:unit,:ts,:v,:sev,:m,:active,:clear,(select d.name from devices d join tags t on t.device_id=d.id where t.id=:t))""",
-            i=i,
-            s=s,
-            t=r["tag_id"],
-            n=r["tag_name"],
-            unit=r.get("unit", ""),
-            ts=stamp(r),
-            v=r["value"],
-            sev=r["severity"],
-            m=r.get("message"),
-            active=r["active"],
-            clear=stamp(r, "cleared_at") if r.get("cleared_at") else None,
+        alarm_rows.append(
+            dict(
+                i=i,
+                s=s,
+                t=r["tag_id"],
+                n=r["tag_name"],
+                unit=r.get("unit", ""),
+                ts=stamp(r),
+                v=r["value"],
+                sev=r["severity"],
+                m=r.get("message"),
+                active=r["active"],
+                clear=stamp(r, "cleared_at") if r.get("cleared_at") else None,
+            )
         )
         if r.get("acknowledged"):
-            await run(
-                c,
-                "insert into acknowledgements values(:i,:e,:ts,:n,(select id from users where email=:e))",
-                i=i,
-                e=r.get("ack_by"),
-                ts=stamp(r, "ack_at") if r.get("ack_at") else None,
-                n=r.get("ack_note"),
+            acknowledged += 1
+            acks.append(
+                dict(
+                    i=i,
+                    e=r.get("ack_by"),
+                    ts=stamp(r, "ack_at") if r.get("ack_at") else None,
+                    n=r.get("ack_note"),
+                )
             )
     for r in source.ingest_log.find():
         # Global legacy logs can contain multiple customers or plaintext keys. Keep metadata only.
-        await run(
-            c,
-            "insert into ingest_log(id,ts,status,accepted,errors,note) values(:i,:ts,:st,:n,:e,'Legacy log, payload retained in protected source')",
-            i=r["id"],
-            ts=stamp(r),
-            st=r["status"],
-            n=r.get("accepted"),
-            e=r.get("errors"),
-        )
-    partitions = set()
-    for batch in chunked(source.readings.find().batch_size(5000)):
-        values = []
-        for r in batch:
-            require(
-                tags.get(r["tag_id"]) == r["site_id"], "Orphan reading " + str(r["_id"])
+        events.append(
+            dict(
+                i=r["id"],
+                ts=stamp(r),
+                st=r["status"],
+                n=r.get("accepted"),
+                e=r.get("errors"),
             )
+        )
+    if alarm_rows:
+        await c.execute(
+            text("""insert into alarms(id,site_id,tag_id,tag_name,unit,ts,value,severity,message,active,cleared_at,equipment)
+  values(:i,:s,:t,:n,:unit,:ts,:v,:sev,:m,:active,:clear,(select d.name from devices d join tags t on t.device_id=d.id where t.id=:t))"""),
+            alarm_rows,
+        )
+    if acks:
+        await c.execute(
+            text(
+                "insert into acknowledgements values(:i,:e,:ts,:n,(select id from users where email=:e))"
+            ),
+            acks,
+        )
+    if events:
+        await c.execute(
+            text(
+                "insert into ingest_log(id,ts,status,accepted,errors,note) values(:i,:ts,:st,:n,:e,'Legacy log, payload retained in protected source')"
+            ),
+            events,
+        )
+    require(
+        acknowledged == await scalar(c, "select count(*) from acknowledgements"),
+        "Acknowledgement count mismatch",
+    )
+    for m in source.mimics.find():
+        require(
+            (
+                await scalar(
+                    c, "select published->'widgets' from mimics where id=:i", i=m["id"]
+                )
+            )
+            == m.get("widgets"),
+            "Widget mismatch",
+        )
+    for u in source.users.find():
+        require(
+            await scalar(
+                c,
+                "select password_hash=:h and role=:r from users where id=:i",
+                i=u["id"],
+                h=u["password_hash"],
+                r=u["role"],
+            ),
+            "User mismatch",
+        )
+    report(
+        "metadata_checked",
+        acknowledgements=acknowledged,
+        users=counts["users"],
+        assets=counts["images"] + mirrors,
+        mimics=counts["mimics"],
+    )
+    partitions = set()
+    driver = (await c.get_raw_connection()).driver_connection
+    seen = 0
+    latest_id = None
+    lo = hi = None
+    by_tag = {}
+    async for batch in reading_batches(source, c):
+        data = []
+        for r in batch:
+            require(tags.get(r["tag_id"]) == r["site_id"], "Orphan reading")
             ts = stamp(r)
             if (ts.year, ts.month) not in partitions:
                 await create(c, ts, 1)
                 partitions.add((ts.year, ts.month))
-            values.append(
-                dict(
-                    s=r["site_id"],
-                    t=r["tag_id"],
-                    ts=ts,
-                    v=r["value"],
-                    status=r["status"],
-                    i=str(r.get("id") or r["_id"]),
+            if isinstance(r["_id"], ObjectId) and (
+                not latest_id or latest_id < r["_id"]
+            ):
+                latest_id = r["_id"]
+            lo = min(lo or ts, ts)
+            hi = max(hi or ts, ts)
+            summary = by_tag.setdefault(r["tag_id"], [0, r["value"], r["value"], 0.0])
+            summary[0] += 1
+            summary[1] = min(summary[1], r["value"])
+            summary[2] = max(summary[2], r["value"])
+            summary[3] += r["value"]
+            data.append(
+                (
+                    r["site_id"],
+                    r["tag_id"],
+                    ts,
+                    r["value"],
+                    r["status"],
+                    str(r.get("id") or r["_id"]),
                 )
             )
-        await c.execute(
-            text(
-                "insert into readings(site_id,tag_id,ts,value,status,sample_id) values(:s,:t,:ts,:v,:status,:i)"
-            ),
-            values,
+        await driver.copy_records_to_table(
+            "readings",
+            records=data,
+            columns=["site_id", "tag_id", "ts", "value", "status", "sample_id"],
         )
+        seen += len(data)
+        if seen % 600000 == 0:
+            report("importing", count=seen)
+    if latest_id:
+        await run(
+            c,
+            "insert into migration_progress values('readings',:x,now()) on conflict(source) do update set cursor_id=:x,updated_at=now()",
+            x=str(latest_id),
+        )
+    import math
+
+    for group in await rows(
+        c,
+        "select tag_id,count(*) n,min(value) lo,max(value) hi,sum(value) total from readings group by tag_id",
+    ):
+        n, low, high, total = by_tag.pop(group["tag_id"])
+        require(
+            n == group["n"]
+            and low == group["lo"]
+            and high == group["hi"]
+            and math.isclose(total, group["total"], rel_tol=1e-8, abs_tol=1e-5),
+            "Engineering value mismatch",
+        )
+    require(
+        not by_tag
+        and await one(c, "select min(ts) lo,max(ts) hi from readings")
+        == dict(lo=lo, hi=hi),
+        "Reading range mismatch",
+    )
+    report("values_checked", count=seen, first=lo, last=hi)
     await run(
         c,
         """insert into latest(site_id,tag_id,ts,value,status,quality,source)
- select distinct on (tag_id) site_id,tag_id,ts,value,status,quality,source from readings order by tag_id,ts desc,sample_id desc
+ select t.site_id,t.id,x.ts,x.value,x.status,x.quality,x.source from tags t join lateral (select * from readings where tag_id=t.id order by ts desc,sample_id desc limit 1) x on true
  on conflict(tag_id) do update set ts=excluded.ts,value=excluded.value,status=excluded.status,quality=excluded.quality where excluded.ts>latest.ts""",
     )
     actual = {}
@@ -286,6 +430,11 @@ async def transfer(source, c):
         "insert into migration_receipts(fingerprint,counts) values(:id,:counts)",
         id=uid(),
         counts=js(actual),
+    )
+    await run(
+        c,
+        "insert into audit_log(actor,action,resource) values('Migration','import V1',:r)",
+        r=js(actual),
     )
     return actual
 

@@ -1,0 +1,15 @@
+alter table system_settings add column policy jsonb not null default '{}',add column last_backup timestamptz;
+alter table users add column temporary_until timestamptz,add column mfa_cipher text,add column mfa_pending text,add column mfa_pending_until timestamptz,add column last_factor bigint;
+create table login_attempts(identity_hash text primary key, failures integer not null default 0, started timestamptz not null default now());
+alter table audit_log add column customer_id text,add column result text not null default 'success',add column changes jsonb not null default '{}';
+update audit_log set result='failed' where action='failed login';
+update audit_log a set customer_id=s.customer_id from sites s where s.id=a.site_id;
+create index audit_site_time on audit_log(site_id,id desc);
+create index audit_time on audit_log(ts desc);
+alter table ingest_log add column duplicates integer not null default 0, add column mapping_errors integer not null default 0,add column latency_ms real,add column late integer not null default 0;
+create table gateway_totals(site_id text primary key references sites on delete cascade, requests bigint not null default 0,accepted bigint not null default 0,rejected bigint not null default 0,duplicates bigint not null default 0,mapping_errors bigint not null default 0,late bigint not null default 0,received timestamptz,latest_sample timestamptz);
+insert into gateway_totals(site_id,requests,accepted,rejected,received) select site_id,count(*),coalesce(sum(accepted),0),coalesce(sum(errors),0),max(ts) filter(where accepted>0) from ingest_log where site_id is not null group by site_id;
+create index readings_retention on readings using brin(ts);
+create index tags_directory on tags(site_id,created_at,id);
+create index alarm_retention on alarms(cleared_at) where not active;
+create table migration_progress(source text primary key,cursor_id text, updated_at timestamptz default now());
