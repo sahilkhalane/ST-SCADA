@@ -54,7 +54,9 @@ async def store(c, b, i=None, create=True):
     return dict(b.model_dump(), id=p["id"])
 
 
-async def configs(c, t, s=None, u=None, i=None, device=None):
+async def configs(
+    c, t, s=None, u=None, i=None, device=None, limit=None, offset=0, search=""
+):
     assert t in ("devices", "tags")
     if u and s:
         scope(u, s)
@@ -77,11 +79,19 @@ async def configs(c, t, s=None, u=None, i=None, device=None):
         if t == "devices"
         else """select a.*,d.name equipment,d.external_id,l.value current_value,l.status current_status,l.ts last_update,l.quality,l.source from tags a join devices d on a.device_id=d.id left join latest l on a.id=l.tag_id"""
     )
+    if search:
+        where.append(
+            "position(lower(:search) in lower(concat_ws(' ',a.name,a.id,a.param_name,a.config->>'unit',d.name)))>0"
+        )
+        p["search"] = search
+    if limit:
+        p.update(limit=limit, offset=offset)
     data = await rows(
         c,
         q
         + (" where " + " and ".join(where) if where else "")
-        + " order by a.created_at,a.id",
+        + " order by a.created_at,a.id"
+        + (" limit :limit offset :offset" if limit else ""),
         **p,
     )
     return [{**x.pop("config"), **x} for x in data]

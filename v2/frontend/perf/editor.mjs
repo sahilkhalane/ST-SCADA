@@ -79,7 +79,7 @@ try {
   };
   console.log(report);
   fs.writeFileSync(
-    "../benchmarks/editor.json",
+    process.env.RESULTS || "../benchmarks/editor.json",
     JSON.stringify(report, null, 2),
   );
 } finally {

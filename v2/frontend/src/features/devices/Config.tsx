@@ -76,42 +76,6 @@ type Row = {
   name: string;
   [key: string]: string | number | string[] | boolean | null;
 };
-function System() {
-  const { data } = query<{ session_hours: number }>("system");
-  return (
-    <>
-      <Title title="System settings" />
-      {data && (
-        <form
-          className="panel p-5 max-w-lg"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            await api(
-              "system?hours=" + new FormData(e.currentTarget).get("hours"),
-              "PUT",
-            );
-            invalidate("system");
-            toast.success("Session policy updated");
-          }}
-        >
-          <h2>Authentication</h2>
-          <label>
-            Session lifetime for new logins (hours)
-            <input
-              type="number"
-              min="1"
-              max="24"
-              name="hours"
-              defaultValue={data.session_hours}
-              required
-            />
-          </label>
-          <button>Save settings</button>
-        </form>
-      )}
-    </>
-  );
-}
 export default function Config({ kind }: { kind: string }) {
   const { at, devices, site, time, can } = usePlant();
   const sub = kind,
@@ -119,27 +83,30 @@ export default function Config({ kind }: { kind: string }) {
     [edit, open] = useState<Partial<Row>>(),
     [offset, page] = useState(0);
   const scoped = sub === "devices" || sub === "tags";
+  const paged = sub === "tags";
   const data =
     query<Row[]>(
-      scoped
-        ? at(sub)
-        : sub === "settings"
-          ? ""
-          : sub === "audit"
-            ? "audit?offset=" + offset
-            : sub,
-      sub === "audit" ? 10000 : undefined,
+      at(
+        paged
+          ? "tags?limit=101&offset=" +
+              offset +
+              "&search=" +
+              encodeURIComponent(search)
+          : sub,
+      ),
     ).data || [];
-
-  const liveData = live((s) => s.data),
+  const liveData = live((s) => (paged ? undefined : s.data)),
     connected = live((s) => s.online);
-  if (sub === "settings") return <System />;
-  const filtered = data.filter((r) =>
-    JSON.stringify(r).toLowerCase().includes(search.toLowerCase()),
-  );
+  const filtered = paged
+    ? data.slice(0, 100)
+    : data.filter((r) =>
+        JSON.stringify(r).toLowerCase().includes(search.toLowerCase()),
+      );
   function cell(r: Row, k: string) {
     if (k === "connection") {
-      const list = Object.values(liveData).filter((x) => x.device_id === r.id);
+      const list = Object.values(liveData || {}).filter(
+        (x) => x.device_id === r.id,
+      );
       return (
         <Status
           state={
@@ -233,7 +200,10 @@ export default function Config({ kind }: { kind: string }) {
           type="search"
           placeholder={"Search " + sub}
           value={search}
-          onChange={(e) => set(e.target.value)}
+          onChange={(e) => {
+            page(0);
+            set(e.target.value);
+          }}
         />
         {filtered.length} records
       </div>
@@ -297,14 +267,14 @@ export default function Config({ kind }: { kind: string }) {
         </table>
         {!filtered.length && <div className="empty">No records</div>}
       </div>
-      {sub === "audit" && (
+      {paged && (
         <div className="tools mt-3">
-          <button disabled={!offset} onClick={() => page(offset - 200)}>
+          <button disabled={!offset} onClick={() => page(offset - 100)}>
             Previous
           </button>
           <button
-            disabled={data.length < 200}
-            onClick={() => page(offset + 200)}
+            disabled={data.length <= 100}
+            onClick={() => page(offset + 100)}
           >
             Next
           </button>

@@ -237,7 +237,15 @@ async def save(
         not i,
         b.revision,
     )
-    await audit(c, u, "publish mimic" if publish else "save draft", r["id"], s)
+    await audit(
+        c,
+        u,
+        "publish mimic" if publish else "save draft" if i else "create mimic",
+        r["id"],
+        s,
+        before={"revision": r["revision"] - 1},
+        after={"revision": r["revision"]},
+    )
     return r
 
 

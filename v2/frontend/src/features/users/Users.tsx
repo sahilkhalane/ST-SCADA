@@ -113,8 +113,15 @@ function Editor({
   customers: Customer[];
 }) {
   const { sites, root, can } = usePlant();
-  const [d, set] = useState<Partial<User> & { password?: string }>({
-    role: "viewer",
+  const defaultRole = query<{ default_role: string }>("defaults").data
+    ?.default_role;
+  const [d, set] = useState<
+    Partial<User> & { password?: string; temporary?: boolean }
+  >({
+    role:
+      defaultRole && catalogue.roles.some((r) => r.name === defaultRole)
+        ? defaultRole
+        : "viewer",
     status: "active",
     site_ids: [],
     screen_ids: null,
@@ -188,12 +195,28 @@ function Editor({
                 placeholder={
                   d.id
                     ? "Leave blank to keep password"
-                    : "At least 10 characters"
+                    : "Follow the system password policy"
                 }
                 onChange={(e) => update({ password: e.target.value })}
               />
             </label>
           )}
+          {manage &&
+            d.password &&
+            (!d.id ? (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!d.temporary}
+                  onChange={(e) => update({ temporary: e.target.checked })}
+                />
+                Require password change at first login
+              </label>
+            ) : (
+              <small>
+                Reset passwords expire and must be replaced at sign-in.
+              </small>
+            ))}
           <label>
             Account status
             <select

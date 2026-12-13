@@ -1,8 +1,15 @@
 name: st-scada-2
 x-db: &database
+  APP_ENV: ${APP_ENV:-development}
+  BUILD_VERSION: ${BUILD_VERSION:-local}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+  COOKIE_SECURE: ${COOKIE_SECURE:-true}
+  DEMO: ${DEMO:-false}
+  DB_POOL_SIZE: ${DB_POOL_SIZE:-12}
+  DB_OVERFLOW: ${DB_OVERFLOW:-8}
   DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?set in .env}@db:5432/scada
 x-backend: &backend
-  image: st-scada-api:2.0
+  image: st-scada-api:${BUILD_VERSION:-2.0}
   build: ./backend
   environment: *database
 services:
@@ -34,7 +41,7 @@ services:
     environment:
       <<: *database
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      MFA_KEY: ${MFA_KEY:-}
     depends_on:
       init: {condition: service_completed_successfully}
     healthcheck:
@@ -49,6 +56,14 @@ services:
     environment:
       <<: *database
       READ_ENDPOINTS: ${READ_ENDPOINTS:-}
+      BACKUP_DIR: /backups
+    volumes: [backups:/backups]
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.health"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
     depends_on:
       init: {condition: service_completed_successfully}
   web:
@@ -58,4 +73,5 @@ services:
     depends_on:
       api: {condition: service_healthy}
 volumes:
+  backups:
   data:

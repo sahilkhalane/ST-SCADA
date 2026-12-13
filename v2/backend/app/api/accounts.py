@@ -16,6 +16,8 @@ from app.core.access import (
     screen,
     validate_permissions,
 )
+from app.core.factors import match
+from app.core.policy import policy, production
 from app.core.security import (
     ELIGIBLE,
     USER_QUERY,
@@ -40,23 +42,71 @@ router = APIRouter()
 
 @router.post("/auth/login")
 async def login(body: Login, request: Request, response: Response, c=Depends(db)):
+    rule = await policy(c)
+    identity_hash = digest(body.email.lower())
+    # Serialize concurrent attempts for one identity across API replicas.
+    attempt = await one(
+        c,
+        """insert into login_attempts(identity_hash) values(:k)
+        on conflict(identity_hash) do update set failures=case when login_attempts.started<now()-:mins*interval '1 minute' then 0 else login_attempts.failures end,
+        started=case when login_attempts.started<now()-:mins*interval '1 minute' then now() else login_attempts.started end returning failures""",
+        k=identity_hash,
+        mins=rule.lock_minutes,
+    )
+    if attempt["failures"] >= rule.attempts:
+        return JSONResponse({"detail": "Too many attempts. Try again later."}, 429)
     r = await one(
         c,
-        "select u.id,u.email,u.password_hash from users u left join customers org on org.id=u.customer_id where u.email=:e"
+        """select u.id,u.email,u.password_hash,u.mfa_cipher,u.last_factor,u.temporary_until from users u left join customers org on org.id=u.customer_id where u.email=:e"""
         + ELIGIBLE
         + " for update of u",
         e=body.email.lower(),
     )
+
+    async def failed():
+        await run(
+            c,
+            "update login_attempts set failures=failures+1 where identity_hash=:k",
+            k=identity_hash,
+        )
+        await audit(
+            c,
+            r or {},
+            "failed login",
+            r["id"] if r else "unrecognized account",
+            result="failed",
+        )
+        return JSONResponse({"detail": "Invalid login or account unavailable"}, 401)
+
     if (
         not r
         or len(body.password.encode()) > 72
         or not await asyncio.to_thread(
             bcrypt.checkpw, body.password.encode(), r["password_hash"].encode()
         )
+        or (r["temporary_until"] and r["temporary_until"] <= now())
     ):
-        if r:
-            await audit(c, r, "failed login", r["id"])
-        return JSONResponse({"detail": "Invalid login or account unavailable"}, 401)
+        return await failed()
+    if r["temporary_until"] and not body.replacement:
+        return {"challenge": "replace"}
+    if r["mfa_cipher"]:
+        if not body.code:
+            return {"challenge": "otp"}
+        tick = match(r["mfa_cipher"], body.code, r["last_factor"])
+        if tick is None:
+            return await failed()
+        await run(c, "update users set last_factor=:n where id=:i", n=tick, i=r["id"])
+    if r["temporary_until"]:
+        if body.password == body.replacement:
+            fail(422, "Choose a different password")
+        await run(
+            c,
+            "update users set password_hash=:h,temporary_until=null where id=:i",
+            i=r["id"],
+            h=await password(body.replacement, c),
+        )
+        await audit(c, r, "replace temporary password", r["id"])
+    await run(c, "delete from login_attempts where identity_hash=:k", k=identity_hash)
     key = secret()
     ttl = 3600 * await scalar(c, "select session_hours from system_settings")
     await run(c, "delete from sessions where expires<=now()")
@@ -82,7 +132,10 @@ async def login(body: Login, request: Request, response: Response, c=Depends(db)
         max_age=ttl,
     )
     await audit(c, r, "login", r["id"])
-    return dict(token=key, user=await lookup(c, key, True))
+    return dict(
+        user=await lookup(c, key, True),
+        **({} if production() or request.headers.get("origin") else {"token": key}),
+    )
 
 
 @router.get("/auth/me")
@@ -166,6 +219,8 @@ async def preferences(b: Preferences, req: Request, c=Depends(db), u=Depends(aut
 
 @router.put("/me/password")
 async def change_password(b: Password, req: Request, c=Depends(db), u=Depends(auth)):
+    if b.current == b.password:
+        fail(422, "Choose a different password")
     h = await scalar(
         c, "select password_hash from users where id=:i for update", i=u["id"]
     )
@@ -176,7 +231,7 @@ async def change_password(b: Password, req: Request, c=Depends(db), u=Depends(au
     await run(
         c,
         "update users set password_hash=:h where id=:i",
-        h=await password(b.password),
+        h=await password(b.password, c),
         i=u["id"],
     )
     await run(
@@ -416,6 +471,8 @@ async def save(body: User, user_id: str | None = None, u=Depends(auth), c=Depend
     profile = body.model_dump(
         include={"mobile", "picture", "designation", "department", "employee_id"}
     )
+    if body.password:
+        temporary = body.temporary or production() or bool(prior)
     if not prior:
         await run(
             c,
@@ -423,14 +480,14 @@ async def save(body: User, user_id: str | None = None, u=Depends(auth), c=Depend
             i=i,
             n=body.name,
             e=email.lower(),
-            h=await password(body.password),
+            h=await password(body.password, c),
             r=body.role,
         )
     elif body.password:
         await run(
             c,
             "update users set password_hash=:h where id=:i",
-            h=await password(body.password),
+            h=await password(body.password, c),
             i=i,
         )
         await audit(c, u, "reset password", i, subject=i)
@@ -451,6 +508,19 @@ async def save(body: User, user_id: str | None = None, u=Depends(auth), c=Depend
         until=body.suspended_until if body.status == "suspended" else None,
         overrides=js(body.overrides),
     )
+    if body.password:
+        await run(
+            c,
+            "update users set temporary_until=case when :temp then now()+:h*interval '1 hour' end where id=:i",
+            i=i,
+            temp=temporary,
+            h=(await policy(c)).temporary_hours,
+        )
+        await run(
+            c,
+            "delete from login_attempts where identity_hash=:k",
+            k=digest(email.lower()),
+        )
     await run(c, "delete from user_sites where user_id=:i", i=i)
     if not body.all_sites:
         for s in sites:
@@ -464,7 +534,19 @@ async def save(body: User, user_id: str | None = None, u=Depends(auth), c=Depend
         if prior["status"] != body.status
         else "update user"
     )
-    await audit(c, u, action, i, subject=i)
+    await audit(
+        c,
+        u,
+        action,
+        i,
+        subject=i,
+        before=prior,
+        after={
+            **body.model_dump(exclude={"password"}),
+            "customer_id": customer,
+            "site_ids": sorted(sites),
+        },
+    )
     return await target(c, u, i)
 
 
@@ -561,6 +643,7 @@ async def save_role(b: Role, name: str | None = None, u=Depends(auth), c=Depends
     await lock(c)
     validate_permissions(b.permissions)
     key = name or uid()
+    prior = await one(c, "select permissions from roles where name=:i", i=key)
     if name:
         if not await scalar(
             c, "select 1 from roles where name=:key and not builtin", key=name
@@ -586,7 +669,14 @@ async def save_role(b: Role, name: str | None = None, u=Depends(auth), c=Depends
             label=b.label.strip(),
             p=list(b.permissions),
         )
-    await audit(c, u, "save role", b.label)
+    await audit(
+        c,
+        u,
+        "save role",
+        b.label,
+        before=prior,
+        after={"permissions": sorted(b.permissions)},
+    )
     return dict(name=key, label=b.label, permissions=b.permissions)
 
 
@@ -599,37 +689,6 @@ async def remove_role(key: str, u=Depends(auth), c=Depends(db)):
         fail(403, "Built-in roles are protected")
     await audit(c, u, "delete role", key)
     return {"ok": True}
-
-
-@router.get("/audit")
-async def logs(offset: int = 0, site_id: str = "", u=Depends(auth), c=Depends(db)):
-    require(u, "audit.view")
-    if site_id:
-        scope(u, site_id)
-    return await rows(
-        c,
-        "select * from audit_log where :all or site_id=any(:ids) order by id desc limit 200 offset :n",
-        n=max(0, offset),
-        all=root(u) and not site_id,
-        ids=[site_id] if site_id else u["site_ids"],
-    )
-
-
-@router.get("/system")
-async def system(u=Depends(auth), c=Depends(db)):
-    admin(u)
-    return await one(c, "select * from system_settings")
-
-
-@router.put("/system")
-async def change(hours: int, u=Depends(auth), c=Depends(db)):
-    admin(u)
-    if not 1 <= hours <= 24:
-        fail(422, "Choose 1 to 24 hours")
-    await audit(c, u, "session hours", str(hours))
-    return await one(
-        c, "update system_settings set session_hours=:n returning *", n=hours
-    )
 
 
 @router.get("/users/screens")

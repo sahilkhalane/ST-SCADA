@@ -18,6 +18,7 @@ import { Modal } from "../../components/UI";
 import { Picture, Sessions, label } from "./Common";
 import { preferences, appearance } from "./preferences";
 import type { Listing, User, Preferences } from "../../types";
+import Authenticator from "../operations/Authenticator";
 export const panels = [
   ["My Profile", UserRound],
   ["Personal Settings", Settings2],
@@ -345,6 +346,7 @@ export default function Profile({
           )}
         </form>
       )}
+      {which === "Security" && <Authenticator />}
     </Modal>
   );
 }

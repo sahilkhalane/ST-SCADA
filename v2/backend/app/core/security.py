@@ -8,7 +8,8 @@ from fastapi import Depends, HTTPException, Request
 
 from app.core.access import can, resolve
 from app.core.access import root as root
-from app.database.db import db, one, rows, run, scalar
+from app.core.policy import Policy, policy, production
+from app.database.db import db, js, one, rows, run, scalar
 
 
 def digest(token):
@@ -35,6 +36,14 @@ def scope(u, s):
 
 def origin(req):
     src = req.headers.get("origin")
+    if production():
+        if src:
+            return src in os.getenv("ALLOWED_ORIGINS", "").split(",")
+        return req.scope["type"] == "http" and (
+            "access_token" not in req.cookies
+            and req.url.path != "/api/auth/login"
+            or req.headers.get("x-scada-request") == "1"
+        )
     return (
         not src
         or src in os.getenv("ALLOWED_ORIGINS", "").split(",")
@@ -119,24 +128,69 @@ async def auth(request: Request, c=Depends(db)):
     return u
 
 
-async def password(p):
-    if not 10 <= len(p.encode()) <= 72:
-        fail(422, "Password must contain 10–72 bytes")
+async def password(p, c=None):
+    rule = await policy(c) if c is not None else Policy()
+    if (
+        len(p) < rule.password_length
+        or len(p.encode()) > 72
+        or len(set(p)) < 5
+        or p.isdigit()
+        or p.isalpha()
+        and len(p) < 16
+    ):
+        fail(
+            422,
+            f"Use at least {rule.password_length} characters with varied letters, digits or symbols, up to 72 bytes",
+        )
+    if rule.mixed_case and not (
+        any(x.islower() for x in p)
+        and any(x.isupper() for x in p)
+        and any(x.isdigit() for x in p)
+    ):
+        fail(422, "Include upper and lower case letters and a digit")
     return (
         await asyncio.to_thread(bcrypt.hashpw, p.encode(), bcrypt.gensalt())
     ).decode()
 
 
-async def audit(c, u, a, r, s=None, subject=None):
+# Positive allowlist: never serialize a full request, user profile, connection string or credential.
+AUDITED = set(Policy.model_fields) | set(
+    "role site_ids customer_id all_sites can_ack screen_ids overrides status permissions active code external_id param_name device_id scale offset unit min_value max_value warning_high warning_low critical_high critical_low poll_interval_ms connector revision scenario simulator_enabled default_mimic gateway_name".split()
+)
+
+
+async def audit(
+    c,
+    u,
+    a,
+    r,
+    s=None,
+    subject=None,
+    *,
+    before=None,
+    after=None,
+    result="success",
+    customer=None,
+):
+    before, after = before or {}, after or {}
+    changes = {
+        k: [before.get(k), after.get(k)]
+        for k in AUDITED
+        if before.get(k) != after.get(k)
+    }
     await run(
         c,
-        "insert into audit_log(site_id,actor,action,resource,actor_id,subject_id) values (:s,:actor,:a,:r,:aid,:subject)",
+        """insert into audit_log(site_id,actor,action,resource,actor_id,subject_id,customer_id,result,changes)
+    values (:s,:actor,:a,:r,:aid,:subject,coalesce(:customer,(select customer_id from sites where id=:s),(select customer_id from users where id=coalesce(:subject,:aid))),:result,:changes)""",
         s=s,
-        actor=u["email"],
-        aid=u["id"],
+        actor=u.get("email", "Unknown"),
+        aid=u.get("id"),
         subject=subject,
         a=a,
         r=r,
+        customer=customer,
+        result=result,
+        changes=js(changes),
     )
 
 

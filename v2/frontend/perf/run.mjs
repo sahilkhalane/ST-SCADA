@@ -49,6 +49,23 @@ try {
       return p;
     }),
   );
+  async function trends() {
+    const started = Date.now();
+    const counts = await Promise.all(
+      Array.from({ length: 8 }, async (_, i) => {
+        const res = await session.request.get(
+          host + "/api/tags/tag" + i + "/history?minutes=1440&points=650",
+        );
+        if (!res.ok()) throw Error("Trend HTTP " + res.status());
+        const data = await res.json();
+        await res.dispose();
+        if (!data.readings.length) throw Error("Empty trend");
+        return data.stats.total;
+      }),
+    );
+    return { trendMs: Date.now() - started, minPoints: Math.min(...counts) };
+  }
+  await trends();
   const start = Date.now();
   console.log("ready", new Date().toISOString());
   const history = [];
@@ -56,6 +73,7 @@ try {
     await new Promise((r) =>
       setTimeout(r, Math.max(0, start + 60000 * i - Date.now())),
     );
+    const trend = await trends();
     const sample = await Promise.all(
       pages.map((p) =>
         p.evaluate(() => ({
@@ -68,6 +86,8 @@ try {
     const times = sample.flatMap((x) => x.times).sort((a, b) => a - b);
     const commits = sample.flatMap((x) => x.commits).sort((a, b) => a - b);
     const row = {
+      ...trend,
+      start: new Date(start).toISOString(),
       commitP95: commits[Math.floor(commits.length * 0.95)],
       seconds: (Date.now() - start) / 1000,
       frames: times.length,

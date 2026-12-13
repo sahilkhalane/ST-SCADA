@@ -12,17 +12,57 @@ type Log = {
   status: number;
   accepted: number;
   errors: number;
-  raw_body: string;
+  latency_ms?: number;
+  duplicates: number;
+  late: number;
+  mapping_errors: number;
 };
 export default function Gateway() {
   const { site, at, can, time, devices, tags } = usePlant();
   const settings = query<{
+    simulation_allowed: boolean;
     simulator_enabled: boolean;
     scenario: string;
     ingest_api_key_set: boolean;
   }>(at("settings")).data;
   const logs = query<Log[]>(at("ingest/log"), 3000).data || [];
   const [key, set] = useState("");
+  const stats = query<{
+    id: string;
+    gateway_name: string;
+    factory: string;
+    customer: string;
+    communicating: boolean;
+    fresh: boolean;
+    timezone: string;
+    received?: string;
+    latest_sample?: string;
+    requests: number;
+    accepted: number;
+    rejected: number;
+    frequency: number;
+    duplicates: number;
+    late: number;
+    mapping_errors: number;
+    latency?: number;
+  }>(at("ingest/monitor"), 3000).data;
+  const metrics = stats
+    ? [
+        ["Last received", time(stats.received, true)],
+        ["Latest sample", time(stats.latest_sample, true)],
+        ["Total requests", stats.requests],
+        ["Reception", stats.frequency + " req/min"],
+        ["Accepted readings", stats.accepted],
+        ["Rejected items", stats.rejected],
+        ["Mapping errors", stats.mapping_errors],
+        ["Duplicates", stats.duplicates],
+        ["Late readings", stats.late],
+        [
+          "Processing p95 · 1 h",
+          stats.latency != null ? stats.latency.toFixed(1) + " ms" : "—",
+        ],
+      ]
+    : [];
   const online = live((s) => s.online),
     last = live((s) => s.last);
   const url = location.origin + "/api/log",
@@ -56,11 +96,42 @@ export default function Gateway() {
           {online ? "Connected" : "Disconnected"} · Last data {time(last, true)}
         </span>
       </Title>
+      {stats && (
+        <section className="panel mb-4">
+          <div className="panelHead ops-head">
+            <div>
+              <strong>{stats.gateway_name || "Site gateway"}</strong>
+              <small>
+                {stats.customer} · {stats.factory} · ID {stats.id}
+              </small>
+            </div>
+            <div className="grow" />
+            <span className={stats.communicating ? "good" : "dim"}>
+              {stats.communicating ? "● Communicating" : "○ No recent data"}
+            </span>
+            <span className={stats.fresh ? "good" : "dim"}>
+              {stats.fresh
+                ? "Fresh"
+                : stats.received
+                  ? "Stale"
+                  : "Awaiting sample"}
+            </span>
+          </div>
+          <div className="ops-metrics">
+            {metrics.map(([label, val]) => (
+              <div key={label}>
+                <small>{label}</small>
+                <strong>{val}</strong>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       <div className="formgrid">
         <section className="panel p-5">
-          <h2>Simulation · {site.name}</h2>
-          {settings && (
+          {settings?.simulation_allowed && (
             <>
+              <h2>Simulation · {site.name}</h2>
               <label className="check">
                 <input
                   type="checkbox"
@@ -146,6 +217,10 @@ export default function Gateway() {
               <input readOnly value={key} onFocus={(e) => e.target.select()} />
             </label>
           )}
+          <p className="dim mt-3">
+            Timestamps without an offset use {site.timezone}. Send ISO 8601 with
+            an offset when possible.
+          </p>
           <h3 className="mt-4">Single reading</h3>
           <pre className="my-3 whitespace-pre-wrap break-all">{curl}</pre>
           <button title="Copy curl" onClick={() => copy(curl)}>
@@ -170,7 +245,7 @@ export default function Gateway() {
                   "Accepted",
                   "Errors",
                   "Note",
-                  "Payload",
+                  "Processing",
                 ].map((x) => (
                   <th key={x}>{x}</th>
                 ))}
@@ -184,7 +259,11 @@ export default function Gateway() {
                   <td>{x.accepted}</td>
                   <td>{x.errors}</td>
                   <td className="wrap">{x.note}</td>
-                  <td className="wrap mono">{x.raw_body}</td>
+                  <td className="wrap mono">
+                    {x.latency_ms != null
+                      ? x.latency_ms.toFixed(1) + " ms"
+                      : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>

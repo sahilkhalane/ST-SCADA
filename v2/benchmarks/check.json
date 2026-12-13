@@ -1,0 +1,7 @@
+{
+  "min_rows": 1000,
+  "max_rows": 1000,
+  "rows": 900000,
+  "batches": 900,
+  "tags": 1000
+}

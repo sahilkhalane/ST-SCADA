@@ -65,6 +65,8 @@ import {
 } from "../features/mimics/Machinery";
 const Trends = lazy(() => import("../features/trends/Trends"));
 const Reports = lazy(() => import("../features/reports/Reports"));
+const System = lazy(() => import("../features/operations/System"));
+const Audit = lazy(() => import("../features/operations/Audit"));
 const Config = lazy(() => import("../features/devices/Config"));
 const Gateway = lazy(() => import("../features/ingestion/Gateway"));
 const Designer = lazy(() => import("../features/mimics/Designer"));
@@ -101,13 +103,13 @@ const sections = [
     ["audit", "Audit Logs", ScrollText],
   ],
 ] as const;
-function Brand({ logo }: { logo?: string }) {
+function Brand({ logo, title }: { logo?: string; title?: string }) {
   return (
     <div className={"brand" + (logo ? " customBrand" : "")}>
       <div>
         <img alt="Steam Tech Controls" src={logo || "/st-logo.png"} />
       </div>
-      <strong>ST-SCADA</strong>
+      <strong>{title || "ST-SCADA"}</strong>
       <small>2.0</small>
     </div>
   );
@@ -121,6 +123,10 @@ function Login() {
   } = useForm<z.infer<typeof credentials>>({
     resolver: zodResolver(credentials),
   });
+  const [otp, askOTP] = useState(false),
+    [replace, askReplace] = useState(false),
+    [code, setCode] = useState(""),
+    [replacement, setPassword] = useState("");
   const graphics = {
     ratio: 0.67,
     on: true,
@@ -172,11 +178,19 @@ function Login() {
       <form
         onSubmit={handleSubmit(async (input) => {
           try {
-            const result = await api<{ user: User }>(
+            const result = await api<{ user: User; challenge?: string }>(
               "auth/login",
               "POST",
-              input,
+              { ...input, code, replacement },
             );
+            if (result.challenge === "otp") {
+              askOTP(true);
+              return;
+            }
+            if (result.challenge === "replace") {
+              askReplace(true);
+              return;
+            }
             client.removeQueries({
               predicate: (q) => q.queryKey[0] !== "auth/me",
             });
@@ -220,6 +234,31 @@ function Login() {
             autoComplete="current-password"
           />
         </label>
+        {replace && (
+          <label>
+            Choose a new password
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={replacement}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </label>
+        )}
+        {otp && (
+          <label>
+            Authenticator code
+            <input
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              inputMode="numeric"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              required
+            />
+          </label>
+        )}
         {errors.email && <p>Enter a valid email address</p>}
         <Button disabled={isSubmitting}>
           Sign in <ArrowRight />
@@ -257,6 +296,7 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
     [user.preferences],
   );
   const can = useCallback((k: string) => user.permissions.includes(k), [user]);
+  const appDefaults = query<{ application: string }>("defaults").data;
   const root = ["super_admin", "admin"].includes(user.role),
     engineer = can("designer.view") && can("designer.edit");
   const visible = (k: string) =>
@@ -430,7 +470,7 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
       >
         {drawer && <div className="shade" onClick={() => setDrawer(false)} />}
         <aside>
-          <Brand logo={site.customer_logo} />
+          <Brand logo={site.customer_logo} title={appDefaults?.application} />
           <nav>
             {sections.map(
               (group, i) =>
@@ -611,11 +651,13 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
                   <Route path="users" element={<Directory />} />
                 )}
                 {visible("roles") && <Route path="roles" element={<Roles />} />}
-                {["devices", "tags", "settings", "audit"]
-                  .filter(visible)
-                  .map((k) => (
-                    <Route key={k} path={k} element={<Config kind={k} />} />
-                  ))}
+                {visible("settings") && (
+                  <Route path="settings" element={<System />} />
+                )}
+                {visible("audit") && <Route path="audit" element={<Audit />} />}
+                {["devices", "tags"].filter(visible).map((k) => (
+                  <Route key={k} path={k} element={<Config kind={k} />} />
+                ))}
                 <Route
                   path="*"
                   element={

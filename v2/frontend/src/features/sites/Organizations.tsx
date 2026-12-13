@@ -56,8 +56,13 @@ function Hierarchy({ factory, close }: { factory: Site; close: () => void }) {
 }
 export default function Organizations() {
   const { sites, site, can, root, user } = usePlant();
+  const defaults = query<{ timezone: string }>("defaults").data;
   const [tree, inspect] = useState<Site>();
-  const [org, tab] = useState(!can("sites.view")),
+  const [org, tab] = useState(
+      !can("sites.view") ||
+        (can("customers.view") &&
+          new URLSearchParams(location.search).get("tab") === "customers"),
+    ),
     [edit, open] = useState<Draft>(),
     [purge, set] = useState(""),
     [filter, search] = useState("");
@@ -108,7 +113,7 @@ export default function Organizations() {
                 org
                   ? { active: true }
                   : {
-                      timezone: "Asia/Kolkata",
+                      timezone: defaults?.timezone || "Asia/Kolkata",
                       customer: site.customer || user.customer || "",
                     },
               )

@@ -14,8 +14,8 @@ async def values(c, s):
     return await rows(
         c,
         """select t.id,t.device_id,l.ts,l.value,l.status,l.source,
- case when l.ts is null then 'offline' when l.quality!='good' then l.quality
- when now()-l.ts > greatest(6,(d.config->>'poll_interval_ms')::float8*.004)*interval '1 second' then 'stale'
+ case when l.ts is null then 'offline' when l.quality!='good' then l.quality when l.ts>now()+interval '5 minutes' then 'bad'
+ when now()-l.ts > greatest((select coalesce((policy->>'freshness_seconds')::int,6) from system_settings),(d.config->>'poll_interval_ms')::float8*.004)*interval '1 second' then 'stale'
  else 'good' end quality from tags t join devices d on d.id=t.device_id left join latest l on l.tag_id=t.id where t.site_id=:s""",
         s=s,
     )
@@ -141,7 +141,7 @@ async def ws(websocket: WebSocket, site_id: str, ids: str = ""):
                 previous = current
                 meta = new_meta
             try:
-                msg = await asyncio.wait_for(websocket.receive_text(), 0.22)
+                msg = await asyncio.wait_for(websocket.receive_text(), 0.12)
                 if msg == "snapshot":
                     seq = 0
                     previous = {}

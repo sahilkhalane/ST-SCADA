@@ -12,7 +12,10 @@ from app.schemas.inputs import Device, Site, Tag
 
 
 async def main():
-    assert engine.url.database == "scada_benchmark"
+    assert engine.url.database in {
+        "scada_benchmark",
+        "scada_sustained",
+    } and engine.url.host in {"localhost", "127.0.0.1"}
     async with engine.begin() as c:
         await run(
             c,

@@ -4,6 +4,7 @@ import asyncio
 import os
 
 from app.api.mimics import Diagram, persist
+from app.core.policy import demo, validate_environment
 from app.core.security import password
 from app.database.db import engine, js, run, scalar, uid
 from app.repositories.config import site, store
@@ -178,7 +179,7 @@ async def seed(c):
         email=os.environ["ADMIN_EMAIL"].lower(),
         h=await password(os.environ["ADMIN_PASSWORD"]),
     )
-    if os.getenv("DEMO") != "true" or await scalar(c, "select count(*) from sites"):
+    if not demo() or await scalar(c, "select count(*) from sites"):
         return
     s = "boiler-house"
     await site(
@@ -239,6 +240,7 @@ async def seed(c):
 
 
 async def main():
+    validate_environment()
     async with engine.begin() as c:
         await seed(c)
     await engine.dispose()

@@ -16,6 +16,7 @@ class Contact(BaseModel):
 class User(Contact):
     email: EmailStr | None = None
     password: str = ""
+    temporary: bool = False
     employee_id: str = Field("", max_length=70)
     department: str = Field("", max_length=120)
     designation: str = Field("", max_length=120)

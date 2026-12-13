@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 
-def parse(raw):
+def parse(raw, local=timezone.utc):
     if isinstance(raw, datetime):
         dt = raw
     elif isinstance(raw, (int, float)) or str(raw).strip().lstrip("-").isdigit():
@@ -29,4 +29,4 @@ def parse(raw):
                     pass
             else:
                 raise ValueError("Invalid timestamp")
-    return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return (dt if dt.tzinfo else dt.replace(tzinfo=local)).astimezone(timezone.utc)

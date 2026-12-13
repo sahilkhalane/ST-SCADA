@@ -356,3 +356,92 @@ summary {
 .plantTree dl {
   margin: 10px 0 2px 16px;
 }
+.ops-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.ops-section {
+  padding: 20px;
+  display: grid;
+  gap: 13px;
+}
+.ops-section h2 {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-bottom: 1px solid var(--edge);
+  padding-bottom: 14px;
+  margin: 0;
+}
+.ops-section h2 svg,
+.ops-head svg {
+  color: var(--accent);
+}
+.ops-section label {
+  margin: 0;
+}
+.ops-section .dim,
+.ops-factor p {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.ops-save {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0;
+  background: var(--bg);
+  margin-top: 14px;
+  border-top: 1px solid var(--edge);
+}
+.ops-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
+  gap: 1px;
+  background: var(--edge);
+}
+.ops-metrics > div {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  background: var(--panel);
+  min-width: 0;
+}
+.ops-metrics strong {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.ops-metrics small,
+.ops-head small {
+  display: block;
+  color: var(--dim);
+}
+.ops-head {
+  height: auto;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 14px 18px;
+}
+.ops-head small {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.ops-search {
+  align-items: end;
+  flex-wrap: wrap;
+}
+.ops-search label {
+  margin: 0;
+  flex: 1 1 142px;
+}
+.ops-search label:first-child {
+  flex-grow: 2;
+  min-width: min(100%, 235px);
+}
+.ops-factor {
+  border-top: 1px solid var(--edge);
+  padding-top: 16px;
+  margin-top: 20px;
+}

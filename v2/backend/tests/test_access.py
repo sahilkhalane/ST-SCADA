@@ -114,7 +114,15 @@ def test_sessions_preferences_and_status(client):
         ).status_code
         == 401
     )
-    login(c, user["email"], newpw)
+    challenge = dict(email=user["email"], password=newpw)
+    assert c.post("/api/auth/login", json=challenge).json() == {"challenge": "replace"}
+    assert (
+        c.post(
+            "/api/auth/login",
+            json={**challenge, "replacement": secrets.token_urlsafe(20)},
+        ).json()["user"]["id"]
+        == user["id"]
+    )
     c.cookies.clear()
     assert (
         c.get(

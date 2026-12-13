@@ -32,6 +32,8 @@ def client():
             await run(
                 c, "truncate users,customers,audit_log,migration_receipts cascade"
             )
+            await run(c, "truncate login_attempts")
+            await run(c, "update system_settings set policy='{}',session_hours=12")
             await seed(c)
         await engine.dispose()
 

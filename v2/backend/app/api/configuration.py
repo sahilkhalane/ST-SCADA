@@ -2,11 +2,12 @@ import csv
 import io
 from datetime import datetime
 
-from fastapi import APIRouter, Body, Depends, Response
+from fastapi import APIRouter, Body, Depends, Query, Response
 from pydantic import ValidationError
 
 from app.api.mimics import check_picture
 from app.core.access import LIVE, can, require, screen
+from app.core.policy import policy
 from app.core.security import admin, audit, auth, fail, owned, root, scope, signal_scope
 from app.database.db import db, js, one, rows, run, scalar, uid
 from app.repositories.config import configs, site, store
@@ -70,7 +71,7 @@ async def customer(
             "delete from sessions where user_id in (select id from users where customer_id=:i)",
             i=key,
         )
-    await audit(c, u, "save customer", b.name)
+    await audit(c, u, "save customer", key, customer=key, after=b.model_dump())
     return r
 
 
@@ -84,7 +85,7 @@ async def sites(c=Depends(db), u=Depends(auth)):
     exists(select 1 from gateways g where g.site_id=s.id) gateway_linked,
     (select count(*) from devices d where d.site_id=s.id) devices_count,
     (select count(*) from users a where a.customer_id=c.id and a.status<>'archived' and (a.all_sites or exists(select 1 from user_sites us where us.user_id=a.id and us.site_id=s.id))) users_count,
-    exists(select 1 from latest l join tags tg on tg.id=l.tag_id join devices d on d.id=tg.device_id where l.site_id=s.id and l.quality='good' and now()-l.ts<=greatest(6,(d.config->>'poll_interval_ms')::float8*.004)*interval '1 second') connected
+    exists(select 1 from latest l join tags tg on tg.id=l.tag_id join devices d on d.id=tg.device_id where l.site_id=s.id and l.quality='good' and l.ts<=now()+interval '5 minutes' and now()-l.ts<=greatest((select coalesce((policy->>'freshness_seconds')::int,6) from system_settings),(d.config->>'poll_interval_ms')::float8*.004)*interval '1 second') connected
     from sites s join customers c on c.id=s.customer_id join settings t on t.site_id=s.id where :all or s.id=any(:ids) order by s.created_at,s.name""",
         all=root(u),
         ids=u["site_ids"],
@@ -123,6 +124,8 @@ async def save_site(b: Site, i: str | None = None, c=Depends(db), u=Depends(auth
             s=i,
         ):
             fail(422, "Invalid default screen")
+    if not i and "timezone" not in b.model_fields_set:
+        b.timezone = (await policy(c)).timezone
     r = await site(c, b, i)
     if not i and not root(u) and not u["all_sites"]:
         await run(c, "insert into user_sites values(:i,:s)", i=u["id"], s=r["id"])
@@ -235,16 +238,29 @@ async def devices(site_id: str | None = None, c=Depends(db), u=Depends(auth)):
 async def tags(
     site_id: str | None = None,
     device_id: str | None = None,
+    limit: int | None = Query(None, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    search: str = Query("", max_length=160),
     c=Depends(db),
     u=Depends(auth),
 ):
     require(u, "tags.view")
-    return await configs(c, "tags", site_id, u, device=device_id)
+    return await configs(
+        c,
+        "tags",
+        site_id,
+        u,
+        device=device_id,
+        limit=limit,
+        offset=offset,
+        search=search,
+    )
 
 
 @router.get("/tags.csv")
 async def export(site_id: str, c=Depends(db), u=Depends(auth)):
     require(u, "tags.export")
+    await audit(c, u, "export tags", "CSV", site_id)
     f = io.StringIO()
     w = csv.DictWriter(f, fieldnames=["id", *Tag.model_fields], extrasaction="ignore")
     w.writeheader()
@@ -305,8 +321,9 @@ async def update(t, b, i, u, c):
     scope(u, b.site_id)
     if i and await owned(c, u, t, i) != b.site_id:
         fail(422, "Cannot transfer between factories")
+    prior = (await configs(c, t, b.site_id, u, i))[0] if i else None
     r = await store(c, b, i, not i)
-    await audit(c, u, "save " + t, r["id"], b.site_id)
+    await audit(c, u, "save " + t, r["id"], b.site_id, before=prior, after=r)
     return r
 
 

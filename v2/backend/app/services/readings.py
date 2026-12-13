@@ -1,7 +1,8 @@
 import math
 
 from app.alarms.engine import reconcile, status
-from app.database.db import js, rows, run
+from app.database.db import js, rows, run, now
+from datetime import timedelta
 from app.models.quality import Quality
 
 
@@ -36,14 +37,29 @@ async def record(c, s, items, tags):
     if not accepted:
         return []
     previous = {
-        x["tag_id"]: x["ts"]
-        for x in await rows(c, "select tag_id,ts from latest where site_id=:s", s=s)
+        x["tag_id"]: x
+        for x in await rows(
+            c,
+            "select tag_id,ts,source from latest where site_id=:s and tag_id=any(:ids)",
+            s=s,
+            ids=list({x["tag_id"] for x in accepted}),
+        )
     }
+    # V1 labelled local gateway times as UTC. A future legacy stamp must not
+    # prevent the first current, factory-local sample after an approved cutover.
+    future = now() + timedelta(minutes=5)
     fresh = sorted(
         [
             x
             for x in accepted
-            if x["tag_id"] not in previous or x["ts"] > previous[x["tag_id"]]
+            if x["tag_id"] not in previous
+            or x["ts"] > previous[x["tag_id"]]["ts"]
+            or (
+                previous[x["tag_id"]]["source"] == "legacy"
+                and previous[x["tag_id"]]["ts"] > future
+                and x["source"] == "gateway"
+                and now() - timedelta(minutes=5) <= x["ts"] <= future
+            )
         ],
         key=lambda x: x["ts"],
     )

@@ -90,6 +90,8 @@ async def history(
     if not points:
         require(u, "trends.export")
     s = await owned(c, u, "tags", i)
+    if not points:
+        await audit(c, u, "export trend", i, s)
     tag = (await configs(c, "tags", s, u, i))[0]
     if "tags.view" not in u["permissions"]:
         tag = {
@@ -110,11 +112,11 @@ async def history(
         # Retain actual extremum timestamps and a quality marker per bucket.
         q = (
             """with buckets as (select ts,value,quality,status,
-  floor(extract(epoch from (ts-cast(:a as timestamptz)))/:width) bin"""
+  floor(extract(epoch from (ts-cast(:a as timestamptz)))::double precision/:width) bin"""
             + where
             + """),
-  extrema as (select *,min(value) over(partition by bin) lo,max(value) over(partition by bin) hi from buckets)
-  select min(ts) ts,value,min(status) status,quality from extrema where value=lo or value=hi or quality!='good' group by bin,value,quality order by ts"""
+  extrema as (select bin,min(value) lo,max(value) hi from buckets group by bin)
+  select min(ts) ts,value,min(status) status,quality from buckets join extrema using(bin) where value=lo or value=hi or quality!='good' group by bin,value,quality order by ts"""
         )
         p["width"] = (b - a).total_seconds() / points
     else:
@@ -165,6 +167,30 @@ async def report(
     tags = []
     legacy = None
     where = " where r.site_id=:s and r.ts between :a and :b"
+    if fmt == "csv" and kind in ("matrix", "single"):
+        from app.reports.stream import csv_download
+
+        catalogue = await rows(
+            c,
+            "select id,name,config->>'unit' unit from tags where site_id=:s order by name,id",
+            s=site_id,
+        )
+        tag = (
+            next((t for t in catalogue if t["id"] == tag_id), None)
+            if kind == "single"
+            else None
+        )
+        if kind == "single" and not tag:
+            fail(404, "Tag not found")
+        brand = await scalar(
+            c,
+            "select o.profile from customers o join sites s on s.customer_id=o.id where s.id=:id",
+            id=site_id,
+        )
+        await audit(c, u, "export report", kind + " csv", site_id)
+        return await csv_download(c, p, catalogue, tz, brand, tag)
+    if fmt == "json" and not preview:
+        await audit(c, u, "export report", kind + " json", site_id)
     if kind == "alarms":
         data = await rows(
             c,
@@ -195,7 +221,7 @@ async def report(
             c,
             """with spans as (
   select d.id,d.name,t.id tid,r.quality,greatest(:a,r.ts) lo,
-  least(:b,lead(r.ts) over(partition by t.id order by r.ts),r.ts+greatest(6,(d.config->>'poll_interval_ms')::float8*.004)*interval '1 second') hi
+  least(:b,lead(r.ts) over(partition by t.id order by r.ts),r.ts+greatest((select coalesce((policy->>'freshness_seconds')::int,6) from system_settings),(d.config->>'poll_interval_ms')::float8*.004)*interval '1 second') hi
   from readings r join tags t on r.tag_id=t.id join devices d on d.id=t.device_id where r.site_id=:s and r.ts between cast(:a as timestamptz)-interval '4 days' and :b),
   ranges as (select id,unnest(range_agg(tstzrange(lo,hi))) period from spans where hi>lo and quality='good' group by id)
   select d.name,coalesce(sum(extract(epoch from upper(period)-lower(period))),0)::float8 seconds from devices d left join ranges r on r.id=d.id where d.site_id=:s group by d.id order by d.name""",

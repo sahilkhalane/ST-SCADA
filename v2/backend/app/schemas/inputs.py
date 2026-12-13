@@ -9,6 +9,8 @@ Name = Annotated[str, Field(min_length=1, max_length=180, pattern=r"\S")]
 class Login(BaseModel):
     email: EmailStr
     password: str = Field(max_length=256)
+    code: str = Field("", max_length=6)
+    replacement: str = Field("", max_length=256)
 
 
 class Customer(BaseModel):

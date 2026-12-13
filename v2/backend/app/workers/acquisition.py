@@ -1,13 +1,17 @@
 import asyncio
+import json
 import logging
 import math
 import random
+import signal
 import time
 
 from app.connectors.readonly import poll
+from app.core.policy import demo, validate_environment
 from app.database.db import engine, now, rows, scalar
 from app.repositories.config import configs
 from app.services.readings import record, sample
+from app.workers.maintenance import maintain
 
 
 def simulate(t, stamp, scenario):
@@ -69,11 +73,13 @@ async def acquire(d):
 async def safe(job):
     try:
         await job
-    except Exception:
-        logging.exception("Acquisition failure")
+    except Exception as error:
+        logging.error(
+            json.dumps({"event": "acquisition failure", "error": type(error).__name__})
+        )
 
 
-async def worker():
+async def worker(stop):
     async with engine.connect() as leader:
         if not await scalar(leader, "select pg_try_advisory_lock(479205)"):
             raise SystemExit("Acquisition already running")
@@ -81,7 +87,7 @@ async def worker():
         due = {}
         jobs = {}
         refresh = 0
-        while True:
+        while not stop.is_set():
             clock = time.monotonic()
             if clock >= refresh:
                 sites = await rows(leader, "select * from settings")
@@ -89,7 +95,9 @@ async def worker():
                 await leader.commit()
                 refresh = clock + 1
             simulated = {
-                s["site_id"]: s["scenario"] for s in sites if s["simulator_enabled"]
+                s["site_id"]: s["scenario"]
+                for s in sites
+                if demo() and s["simulator_enabled"]
             }
             work = [
                 ("site" + s, 1, lambda s=s, m=m: cycle(s, m, now()))
@@ -104,12 +112,38 @@ async def worker():
                 for d in devices
                 if d["site_id"] not in simulated and d["connector"] != "none"
             )
+            work.append(("maintenance", 60, maintain))
+            jobs = {k: v for k, v in jobs.items() if not v.done()}
             for k, interval, job in work:
                 if clock >= due.get(k, 0) and (k not in jobs or jobs[k].done()):
                     due[k] = max(due.get(k, clock) + interval, clock + interval * 0.5)
                     jobs[k] = asyncio.create_task(safe(job()))
             await asyncio.sleep(0.04)
 
+        if jobs:
+            _, pending = await asyncio.wait(jobs.values(), timeout=15)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*jobs.values(), return_exceptions=True)
+        await scalar(leader, "select pg_advisory_unlock(479205)")
+
+
+async def main():
+    validate_environment()
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    while not stop.is_set():
+        try:
+            await worker(stop)
+        except Exception as exc:
+            logging.error(
+                json.dumps({"event": "worker reconnect", "error": type(exc).__name__})
+            )
+            await asyncio.sleep(3)
+        finally:
+            await engine.dispose()
+
 
 if __name__ == "__main__":
-    asyncio.run(worker())
+    asyncio.run(main())
