@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from app.api import accounts, configuration, history, ingestion, mimics
+from app.core.access import require
 from app.core.security import auth, origin, scope
 from app.database.db import db, scalar
 from app.websocket import feed
@@ -76,6 +77,7 @@ async def health(c=Depends(db)):
 
 @app.get("/api/dashboard/summary")
 async def stats(site_id: str, c=Depends(db), u=Depends(auth)):
+    require(u, "dashboard.view")
     scope(u, site_id)
     return await feed.summary(c, site_id, await feed.values(c, site_id))
 

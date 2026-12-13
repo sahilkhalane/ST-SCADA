@@ -17,10 +17,17 @@ def safe(x, tz):
     return x
 
 
-def export(fmt, headers, records, tz):
+def export(fmt, headers, records, tz, brand=None):
+    heading = (brand or {}).get("report_header", "")
+    footer = (brand or {}).get("report_footer", "")
     data = [[safe(x, tz) for x in headers]] + [
         [safe(x, tz) for x in r] for r in records
     ]
+    if fmt != "pdf":
+        if heading:
+            data.insert(0, [safe(heading, tz)])
+        if footer:
+            data.append([safe(footer, tz)])
     f = BytesIO()
     if fmt == "csv":
         buf = StringIO()
@@ -56,9 +63,13 @@ def export(fmt, headers, records, tz):
                 return y - max(1, max(map(len, parts))) * 10 - 6
 
             def page():
+                pdf.setFont("Helvetica", 9)
+                pdf.drawString(22, 15, footer)
                 pdf.setFont("Helvetica-Bold", 13)
                 pdf.drawString(
-                    22, height - 28, f"ST-SCADA   /   {tz}   /   {pdf.getPageNumber()}"
+                    22,
+                    height - 28,
+                    f"{heading or 'ST-SCADA'}   /   {tz}   /   {pdf.getPageNumber()}",
                 )
                 return line(data[0], height - 50)
 

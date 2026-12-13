@@ -3,7 +3,8 @@ import time
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.core.security import lookup, origin, root, token
+from app.core.access import LIVE, can
+from app.core.security import lookup, origin, root, signal_scope, token
 from app.database.db import engine, js, now, one, rows
 
 router = APIRouter()
@@ -75,7 +76,11 @@ async def ws(websocket: WebSocket, site_id: str, ids: str = ""):
         while True:
             async with engine.begin() as c:
                 u = await lookup(c, token(websocket))
-                if not u or not (root(u) or site_id in u["site_ids"]):
+                if (
+                    not u
+                    or not can(u, *LIVE)
+                    or not (root(u) or site_id in u["site_ids"])
+                ):
                     return await websocket.close(code=4403)
                 r = await one(
                     c,
@@ -87,6 +92,18 @@ async def ws(websocket: WebSocket, site_id: str, ids: str = ""):
                 if not seq and websocket.application_state.name == "CONNECTING":
                     await websocket.accept()
                 data, stats = await feed.snapshot(c, site_id, r["rev"])
+                permitted = await signal_scope(c, u, site_id)
+                if permitted is not None:
+                    data = [x for x in data if x["id"] in permitted]
+                    stats = {
+                        "tag_count": len(data),
+                        "device_count": len({x["device_id"] for x in data}),
+                        "devices_online": len(
+                            {x["device_id"] for x in data if x["quality"] == "good"}
+                        ),
+                    }
+            if not can(u, "alarms.view"):
+                stats = {k: v for k, v in stats.items() if "alarm" not in k}
             current = {
                 x["id"]: x for x in data if allowed is None or x["id"] in allowed
             }
@@ -130,9 +147,9 @@ async def ws(websocket: WebSocket, site_id: str, ids: str = ""):
                     previous = {}
                 else:
                     await asyncio.sleep(0.2)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
-    except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
+    except (TimeoutError, WebSocketDisconnect, RuntimeError):
         pass
     finally:
         feed.users -= 1

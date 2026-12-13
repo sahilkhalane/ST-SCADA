@@ -5,12 +5,11 @@ from urllib.parse import parse_qsl
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from app.core.access import require
 from app.core.security import (
-    admin,
     audit,
     auth,
     digest,
-    engineering,
     fail,
     scope,
     secret,
@@ -67,7 +66,11 @@ async def ingest(
     )
     if not isinstance(token, str) or not token:
         fail(401, "Gateway key required")
-    s = await scalar(c, "select site_id from gateways where digest=:d", d=digest(token))
+    s = await scalar(
+        c,
+        "select g.site_id from gateways g join sites s on g.site_id=s.id join customers org on org.id=s.customer_id where org.active and digest=:d",
+        d=digest(token),
+    )
     if not s:
         fail(401, "Invalid gateway key")
 
@@ -157,7 +160,7 @@ async def ingest(
 
 @router.post("/ingest/keys/rotate")
 async def rotate(site_id: str, c=Depends(db), u=Depends(auth)):
-    admin(u)
+    require(u, "ingestion.manage")
     scope(u, site_id)
     token = secret()
     await run(
@@ -172,20 +175,23 @@ async def rotate(site_id: str, c=Depends(db), u=Depends(auth)):
 
 @router.get("/ingest/info")
 async def info(site_id: str, c=Depends(db), u=Depends(auth)):
-    engineering(u)
+    require(u, "ingestion.view")
     scope(u, site_id)
     return dict(
         endpoint="/api/log",
         method="POST",
         auth_required=True,
         example_payload={"DeviceID": "1", "P1": "1305", "P2": "2004", "P3": "1840"},
-        devices=await configs(c, "devices", site_id, u),
+        devices=[
+            {k: d.get(k) for k in ("name", "external_id", "id")}
+            for d in await configs(c, "devices", site_id, u)
+        ],
     )
 
 
 @router.get("/ingest/log")
 async def logs(site_id: str, limit: int = 50, c=Depends(db), u=Depends(auth)):
-    engineering(u)
+    require(u, "ingestion.view")
     scope(u, site_id)
     return await rows(
         c,
@@ -197,7 +203,7 @@ async def logs(site_id: str, limit: int = 50, c=Depends(db), u=Depends(auth)):
 
 @router.get("/settings")
 async def settings(site_id: str, c=Depends(db), u=Depends(auth)):
-    engineering(u)
+    require(u, "ingestion.view")
     scope(u, site_id)
     return await one(
         c,
@@ -208,7 +214,7 @@ async def settings(site_id: str, c=Depends(db), u=Depends(auth)):
 
 @router.put("/settings")
 async def change(site_id: str, b: Settings, c=Depends(db), u=Depends(auth)):
-    engineering(u)
+    require(u, "ingestion.configure")
     scope(u, site_id)
     await audit(c, u, "simulation", js(b.model_dump()), site_id)
     return await one(

@@ -7,7 +7,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.core.security import audit, auth, engineering, fail, owned, scope
+from app.core.access import can, require, root, screen
+from app.core.security import audit, auth, fail, owned, scope
 from app.database.db import db, js, one, rows, run, scalar, uid
 from app.schemas.inputs import Name
 
@@ -83,6 +84,14 @@ def verify(data):
         fail(422, "Invalid or oversized raster image")
 
 
+def check_picture(url):
+    if url:
+        data = decode(url)
+        mime, w, h = verify(data)
+        if not url.startswith("data:" + mime + ";base64,") or w * h > 2000000:
+            fail(422, "Use a raster image under 2 megapixels")
+
+
 async def asset(c, s, data, i=None):
     mime, w, h = verify(data)
     i = i or uid()
@@ -100,7 +109,7 @@ async def asset(c, s, data, i=None):
 
 @router.post("/upload/image")
 async def upload(b: Upload, u=Depends(auth), c=Depends(db)):
-    engineering(u)
+    require(u, "designer.import")
     scope(u, b.site_id)
     r = await asset(c, b.site_id, decode(b.data_url))
     await audit(c, u, "upload", r["id"], b.site_id)
@@ -109,12 +118,38 @@ async def upload(b: Upload, u=Depends(auth), c=Depends(db)):
 
 @router.get("/images/{i}")
 async def image(i: str, request: Request, u=Depends(auth), c=Depends(db)):
-    await owned(c, u, "assets", i)
+    await readable_image(c, u, i)
     r = await one(c, "select * from assets where id=:i", i=i)
     headers = {"Cache-Control": "private, no-cache", "ETag": '"' + r["checksum"] + '"'}
     if request.headers.get("if-none-match") == headers["ETag"]:
         return Response(status_code=304, headers=headers)
     return Response(bytes(r["data"]), media_type=r["mime"], headers=headers)
+
+
+async def readable_image(c, u, i):
+    await owned(c, u, "assets", i)
+    require(u, "mimics.view", "designer.view")
+    if not root(u):
+        visible = await scalar(
+            c,
+            """select exists(select 1 from mimics where
+        (:all or id=any(:ids)) and ((:view and published->>'background_url'=:url) or (:edit and draft->>'background_url'=:url)))""",
+            all=u["screen_ids"] is None,
+            ids=u["screen_ids"] or [],
+            view=can(u, "mimics.view"),
+            edit=can(u, "designer.view"),
+            url="/api/images/" + i,
+        )
+        if not visible and not (
+            can(u, "designer.import")
+            and await scalar(
+                c,
+                "select 1 from audit_log where action='upload' and actor_id=:uid and resource=:i",
+                uid=u["id"],
+                i=i,
+            )
+        ):
+            fail(403, "Image unavailable")
 
 
 async def validate(c, s, b):
@@ -178,12 +213,20 @@ async def save(
     c=Depends(db),
     u=Depends(auth),
 ):
-    engineering(u)
+    require(u, "designer.edit" if i else "designer.create")
+    if i:
+        screen(u, i)
+    elif not root(u) and u["screen_ids"] is not None:
+        fail(403, "Restricted to assigned screens")
+    if publish:
+        require(u, "designer.publish")
     s = b.site_id
     scope(u, s)
     if i and await owned(c, u, "mimics", i) != s:
         fail(403, "Wrong site")
     await validate(c, s, b)
+    if b.background_url.startswith("/api/images/"):
+        await readable_image(c, u, b.background_url[12:])
     r = await persist(
         c,
         s,
@@ -198,16 +241,25 @@ async def save(
     return r
 
 
+def source_for(u, runtime):
+    if runtime or not can(u, "designer.view"):
+        require(u, "mimics.view")
+        return "published"
+    return "draft"
+
+
 @router.get("/mimics")
 async def listing(site_id: str, runtime: bool = False, c=Depends(db), u=Depends(auth)):
     scope(u, site_id)
-    source = "published" if runtime or u["role"] == "client" else "draft"
+    source = source_for(u, runtime)
     return await rows(
         c,
         f"""select id,site_id,{source}->>'name' name,{source}->>'background_url' background_url,jsonb_array_length({source}->'widgets') objects,published is not null published,updated_at,revision,
  array(select distinct w->>'tag_id' from jsonb_array_elements({source}->'widgets') w where w->>'tag_id'!='') bindings
- from mimics where site_id=:s and {source} is not null order by created_at""",
+ from mimics where site_id=:s and (:all or id=any(:ids)) and {source} is not null order by created_at""",
         s=site_id,
+        all=root(u) or u["screen_ids"] is None,
+        ids=u["screen_ids"] or [],
     )
 
 
@@ -220,8 +272,9 @@ async def detail(
     u=Depends(auth),
 ):
     await owned(c, u, "mimics", i)
+    screen(u, i)
     if revision:
-        engineering(u)
+        require(u, "designer.view")
         r = await one(
             c,
             "select doc,revision from mimic_versions where mimic_id=:i and revision=:n",
@@ -229,7 +282,7 @@ async def detail(
             n=revision,
         )
     else:
-        source = "published" if runtime or u["role"] == "client" else "draft"
+        source = source_for(u, runtime)
         r = await one(c, f"select {source} doc,revision from mimics where id=:i", i=i)
     if not r or not r["doc"]:
         fail(404, "Screen unavailable")
@@ -238,8 +291,9 @@ async def detail(
 
 @router.get("/mimics/{i}/versions")
 async def versions(i: str, c=Depends(db), u=Depends(auth)):
-    engineering(u)
+    require(u, "designer.view")
     await owned(c, u, "mimics", i)
+    screen(u, i)
     return await rows(
         c,
         "select revision,author,ts from mimic_versions where mimic_id=:i order by revision desc",

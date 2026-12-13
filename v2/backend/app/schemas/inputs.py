@@ -11,21 +11,16 @@ class Login(BaseModel):
     password: str = Field(max_length=256)
 
 
-class User(BaseModel):
-    name: Name
-    email: EmailStr | None = None
-    password: str = ""
-    role: Literal["super_admin", "admin", "plant_admin", "client"] = "client"
-    site_ids: list[str] = []
-    can_ack: bool = True
-
-
 class Customer(BaseModel):
     name: Name
 
 
 class Site(Customer):
     customer: Name
+    code: str = Field("", max_length=60)
+    logo: str = Field("", max_length=360000)
+    gateway_name: str = Field("", max_length=120)
+    default_mimic: str | None = None
     location: str = ""
     description: str = ""
     timezone: str = "Asia/Kolkata"
@@ -41,6 +36,7 @@ class Site(Customer):
 
 
 class Device(Customer):
+    area: str = Field("", max_length=120)
     site_id: Name
     device_type: str = "PLC"
     protocol: str = "Modbus"

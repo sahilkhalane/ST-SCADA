@@ -1,11 +1,12 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from app.core.security import audit, auth, fail, owned, scope
+from app.core.access import require
+from app.core.security import audit, auth, fail, owned, scope, signal_scope
 from app.database.db import db, now, one, rows, run, scalar
 from app.reports.export import export
 from app.repositories.config import configs
@@ -24,6 +25,7 @@ async def alarms(
     u=Depends(auth),
     c=Depends(db),
 ):
+    require(u, "alarms.view")
     scope(u, site_id)
     extra = {
         "all": "",
@@ -55,10 +57,11 @@ async def acknowledge(i: str, b: Ack, u=Depends(auth), c=Depends(db)):
     s = await owned(c, u, "alarms", i)
     await run(
         c,
-        "insert into acknowledgements values(:i,:e,now(),:n) on conflict do nothing",
+        "insert into acknowledgements values(:i,:e,now(),:n,:user) on conflict do nothing",
         i=i,
         e=u["email"],
         n=b.note,
+        user=u["id"],
     )
     await audit(c, u, "acknowledge", i, s)
     return await one(c, alarm_sql + " where a.id=:i", i=i)
@@ -67,7 +70,7 @@ async def acknowledge(i: str, b: Ack, u=Depends(auth), c=Depends(db)):
 def bounds(start, end, minutes=60):
     end = end or now()
     start = start or end - timedelta(minutes=minutes)
-    a, b = [x if x.tzinfo else x.replace(tzinfo=timezone.utc) for x in [start, end]]
+    a, b = [x if x.tzinfo else x.replace(tzinfo=UTC) for x in [start, end]]
     if a >= b:
         fail(422, "Start must be before end")
     return a, b
@@ -83,8 +86,17 @@ async def history(
     u=Depends(auth),
     c=Depends(db),
 ):
+    require(u, "trends.view")
+    if not points:
+        require(u, "trends.export")
     s = await owned(c, u, "tags", i)
     tag = (await configs(c, "tags", s, u, i))[0]
+    if "tags.view" not in u["permissions"]:
+        tag = {
+            k: tag[k]
+            for k in ("id", "name", "unit", "precision", "equipment")
+            if k in tag
+        }
     a, b = bounds(start, end, minutes)
     p = dict(s=s, i=i, a=a, b=b)
     where = " from readings where site_id=:s and tag_id=:i and ts between :a and :b"
@@ -112,12 +124,14 @@ async def history(
 
 @router.get("/sparks")
 async def sparks(site_id: str, ids: str, c=Depends(db), u=Depends(auth)):
+    require(u, "dashboard.view", "trends.view", "designer.view", "mimics.view")
     scope(u, site_id)
+    allowed = await signal_scope(c, u, site_id)
     return await rows(
         c,
         """select id,array(select value from readings r where r.tag_id=t.id and r.site_id=t.site_id order by ts desc limit 50) points from tags t where site_id=:s and id=any(:ids)""",
         s=site_id,
-        ids=ids.split(","),
+        ids=ids.split(",") if allowed is None else list(set(ids.split(",")) & allowed),
     )
 
 
@@ -136,6 +150,11 @@ async def report(
     u=Depends(auth),
     c=Depends(db),
 ):
+    require(u, "reports.view")
+    if fmt != "json" or not preview:
+        require(u, "reports.export")
+    if kind == "alarms":
+        require(u, "alarms.view")
     scope(u, site_id)
     a, b = bounds(start, end)
     tz = await scalar(c, "select timezone from sites where id=:s", s=site_id)
@@ -152,7 +171,22 @@ async def report(
             alarm_sql + " where a.site_id=:s and ts between :a and :b order by ts",
             **p,
         )
-        keys = "ts equipment tag_name severity value unit escalated_at escalated_value acknowledged ack_by ack_at ack_note cleared_at duration".split()
+        keys = [
+            "ts",
+            "equipment",
+            "tag_name",
+            "severity",
+            "value",
+            "unit",
+            "escalated_at",
+            "escalated_value",
+            "acknowledged",
+            "ack_by",
+            "ack_at",
+            "ack_note",
+            "cleared_at",
+            "duration",
+        ]
         header = keys
         values = [[r[k] for k in keys] for r in data]
     elif kind == "availability":
@@ -270,7 +304,13 @@ async def report(
             else []
         )
     if fmt != "json":
-        return await asyncio.to_thread(export, fmt, header, values, tz)
+        brand = await scalar(
+            c,
+            "select o.profile from customers o join sites s on s.customer_id=o.id where s.id=:id",
+            id=site_id,
+        )
+        await audit(c, u, "export report", kind + " " + fmt, site_id)
+        return await asyncio.to_thread(export, fmt, header, values, tz, brand)
     if legacy is not None and not preview:
         return dict(rows=legacy, count=len(legacy), tags=tags)
     total = len(values)

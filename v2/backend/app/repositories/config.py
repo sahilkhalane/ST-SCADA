@@ -5,15 +5,15 @@ from app.database.db import js, one, rows, run, uid
 async def site(c, b, i=None):
     customer = await one(
         c,
-        "insert into customers values(:id,:name) on conflict(name) do update set name=excluded.name returning id",
+        "insert into customers(id,name) values(:id,:name) on conflict(name) do update set name=excluded.name returning id",
         id=uid(),
         name=b.customer.strip(),
     )
     p = dict(b.model_dump(), id=i or uid(), cid=customer["id"])
     await run(
         c,
-        """insert into sites(id,name,customer_id,location,description,timezone,branding) values(:id,:name,:cid,:location,:description,:timezone,:branding)
- on conflict(id) do update set name=:name,customer_id=:cid,location=:location,description=:description,timezone=:timezone,branding=:branding""",
+        """insert into sites(id,name,customer_id,location,description,timezone,branding,code,logo,default_mimic,gateway_name) values(:id,:name,:cid,:location,:description,:timezone,:branding,:code,:logo,:default_mimic,:gateway_name)
+ on conflict(id) do update set name=:name,customer_id=:cid,location=:location,description=:description,timezone=:timezone,branding=:branding,code=:code,logo=:logo,default_mimic=:default_mimic,gateway_name=:gateway_name""",
         **p,
     )
     await run(

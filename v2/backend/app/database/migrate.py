@@ -103,6 +103,10 @@ async def transfer(source, c):
         for s in set(u.get("site_ids") or ([u["site_id"]] if u.get("site_id") else [])):
             require(s in sites, "Orphan user assignment " + u["id"])
             await run(c, "insert into user_sites values(:i,:s)", i=u["id"], s=s)
+    await run(
+        c,
+        "update users u set customer_id=(select s.customer_id from sites s join user_sites us on us.site_id=s.id where us.user_id=u.id order by s.created_at,s.id limit 1) where role not in ('admin','super_admin')",
+    )
     for table, model in [("devices", Device), ("tags", Tag)]:
         for r in source[table].find():
             s = r["site_id"]
@@ -219,7 +223,7 @@ async def transfer(source, c):
         if r.get("acknowledged"):
             await run(
                 c,
-                "insert into acknowledgements values(:i,:e,:ts,:n)",
+                "insert into acknowledgements values(:i,:e,:ts,:n,(select id from users where email=:e))",
                 i=i,
                 e=r.get("ack_by"),
                 ts=stamp(r, "ack_at") if r.get("ack_at") else None,
@@ -287,17 +291,16 @@ async def transfer(source, c):
 
 
 async def migrate(source, apply=False):
-    async with engine.connect() as c:
-        async with c.begin() as tx:
-            require(
-                await scalar(c, "select pg_try_advisory_xact_lock(479205)"),
-                "Stop destination worker before migration",
-            )
-            result = await transfer(source, c)
-            if not apply:
-                await tx.rollback()
-            log.info("Committed" if apply else "Dry run rolled back")
-            return result
+    async with engine.connect() as c, c.begin() as tx:
+        require(
+            await scalar(c, "select pg_try_advisory_xact_lock(479205)"),
+            "Stop destination worker before migration",
+        )
+        result = await transfer(source, c)
+        if not apply:
+            await tx.rollback()
+        log.info("Committed" if apply else "Dry run rolled back")
+        return result
 
 
 async def main():
