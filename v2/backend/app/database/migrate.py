@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import logging
+import hashlib
+from fastapi import HTTPException
 import os
 from itertools import islice
 
@@ -262,6 +264,7 @@ async def transfer(source, c):
         missing_assets=missing_assets,
         unavailable_assignments=stale_assignments,
     )
+    invalid_images = 0
     linked = {k[0] for k in assets}
     for image in source.images.find():
         if image["id"] not in linked:
@@ -270,7 +273,21 @@ async def transfer(source, c):
                 if image.get("bytes")
                 else decode(image["data_url"])
             )
-            await asset(c, None, raw, image["id"])
+            try:
+                await asset(c, None, raw, image["id"])
+            except HTTPException as exc:
+                if exc.status_code != 422 or not isinstance(source, Frozen):
+                    raise
+                # Only unreferenced files can take this path. NULL ownership
+                # ensures they are never served or offered as a background.
+                await run(
+                    c,
+                    "insert into assets(id,site_id,mime,data,checksum) values(:id,null,'application/octet-stream',:data,:sha)",
+                    id=image["id"],
+                    data=raw,
+                    sha=hashlib.sha256(raw).hexdigest(),
+                )
+                invalid_images += 1
             log.warning("Unassigned image quarantined %s", image["id"])
     require(
         await scalar(
@@ -278,6 +295,12 @@ async def transfer(source, c):
         )
         == 0,
         "Image checksum mismatch",
+    )
+    report(
+        "images",
+        linked=len(linked),
+        quarantined=counts["images"] - len(linked),
+        invalid=invalid_images,
     )
     acknowledged = 0
     alarm_rows, acks, events = [], [], []
