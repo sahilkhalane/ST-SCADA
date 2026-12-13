@@ -1,0 +1,11 @@
+export type Site={id:string;name:string;customer:string;location:string;timezone:string;branding:string;simulator_enabled:boolean;scenario:string}
+export type User={id:string;name:string;email:string;role:'super_admin'|'admin'|'plant_admin'|'client';can_ack:boolean;site_ids:string[]}
+export type Device={id:string;name:string;protocol:string;external_id:string;device_type:string;address:string}
+export type Tag={id:string;name:string;device_id:string;unit:string;precision:number;equipment:string;param_name:string;tag_type:string;min_value:number;max_value:number;warning_low:number|null;warning_high:number|null;critical_low:number|null;critical_high:number|null}
+export type Reading={id:string;value:number|null;ts:string;status:string;quality:string;source:string;device_id:string}
+export type Stat={tag_count:number;device_count:number;devices_online:number;normal_tags:number;warning_tags:number;critical_tags:number;critical_alarms:number;active_alarms:number;simulator_enabled:boolean;scenario:string;rev:number}
+export type Alarm={id:string;tag_id:string;tag_name:string;equipment:string;severity:string;active:boolean;ts:string;cleared_at:string;acknowledged:boolean;ack_by:string;ack_note:string;ack_at:string;value:number;unit:string;duration:number;escalated_at:string;escalated_value:number}
+export type Widget={id:string;kind:string;x:number;y:number;w:number;h:number;tag_id?:string;label?:string;size?:number;unit?:string;color?:string;alarmColor?:string;decimals?:number;rotation?:number;fault?:string;visible?:string;animate?:boolean;group?:string;locked?:boolean;start?:string;end?:string;bend?:number;vertical?:boolean;points?:[number,number][];equipment?:string;showLabel?:boolean}
+export type Diagram={id:string;site_id:string;name:string;widgets:Widget[];bg_width:number;bg_height:number;bg_opacity:number;background_url:string;revision:number}
+export type Listing={id:string;site_id:string;name:string;objects:number;published:boolean;bindings:string[];revision:number;updated_at:string;background_url:string}
+export type Series={readings:{ts:string;value:number|null;quality:string;status:string}[];stats:{max:number;min:number;avg:number;count:number}}

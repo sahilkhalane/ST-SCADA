@@ -1,0 +1,146 @@
+[
+  {
+    "seconds": 0.079,
+    "frames": 13,
+    "p95": 2463,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 49
+  },
+  {
+    "seconds": 60.043,
+    "frames": 616,
+    "p95": 2330,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 41
+  },
+  {
+    "seconds": 120.031,
+    "frames": 1221,
+    "p95": 2310,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 41
+  },
+  {
+    "seconds": 180.093,
+    "frames": 1815,
+    "p95": 2310,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 41
+  },
+  {
+    "seconds": 240.085,
+    "frames": 2424,
+    "p95": 2314,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 40
+  },
+  {
+    "seconds": 300.068,
+    "frames": 3014,
+    "p95": 2312,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 42
+  },
+  {
+    "seconds": 360.08,
+    "frames": 3619,
+    "p95": 2315,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 41
+  },
+  {
+    "seconds": 420.063,
+    "frames": 4223,
+    "p95": 2315,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 39
+  },
+  {
+    "seconds": 480.128,
+    "frames": 4814,
+    "p95": 2314,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 43
+  },
+  {
+    "seconds": 540.053,
+    "frames": 5424,
+    "p95": 2310,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 40
+  },
+  {
+    "seconds": 600.094,
+    "frames": 6017,
+    "p95": 2314,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 43
+  },
+  {
+    "seconds": 660.069,
+    "frames": 6624,
+    "p95": 2312,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 40
+  },
+  {
+    "seconds": 720.045,
+    "frames": 7223,
+    "p95": 2312,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 40
+  },
+  {
+    "seconds": 780.086,
+    "frames": 7820,
+    "p95": 2314,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 41
+  },
+  {
+    "seconds": 840.137,
+    "frames": 8424,
+    "p95": 2315,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 40
+  },
+  {
+    "seconds": 900.102,
+    "frames": 9024,
+    "p95": 2314,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 41
+  }
+]

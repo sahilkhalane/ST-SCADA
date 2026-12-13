@@ -1,0 +1,2 @@
+export type Field=string|number|string[]|null|boolean
+export const tagFields:Record<string,Field>={name:'',device_id:[],tag_type:['analog','digital'],unit:'',min_value:0,max_value:100,precision:2,param_name:'',scale:1,offset:0,warning_low:null,warning_high:null,critical_low:null,critical_high:null,sim_pattern:['sine','walk','random','bool'],register_address:null,register_type:['holding','input','coil','discrete'],register_count:1,opcua_node_id:''}

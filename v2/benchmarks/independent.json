@@ -1,0 +1,22 @@
+[
+  {
+    "commitP95": 1149,
+    "seconds": 0.021,
+    "frames": 10,
+    "p95": 1289,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 49
+  },
+  {
+    "commitP95": 764,
+    "seconds": 60.078,
+    "frames": 610,
+    "p95": 850,
+    "gaps": 0,
+    "objects": 1500,
+    "active": 10,
+    "heap": 43
+  }
+]
