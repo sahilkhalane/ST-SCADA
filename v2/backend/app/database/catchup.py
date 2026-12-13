@@ -10,6 +10,57 @@ from app.database.migrate import chunked, require, stamp
 from app.database.shadow import report
 
 
+async def access_check(c, source, session):
+    """Verify the effective V2 read scope against V1 without creating sessions."""
+    from app.core.security import ACCOUNT, FROM, identity
+    from pydantic import EmailStr, TypeAdapter, ValidationError
+
+    expected = {
+        u["id"]: u
+        for u in source.users.find(
+            {},
+            {"id": 1, "site_id": 1, "site_ids": 1, "role": 1, "email": 1, "can_ack": 1},
+            session=session,
+        )
+    }
+    actual = [identity(u) for u in await rows(c, ACCOUNT + FROM)]
+    sites = {s["id"] for s in await rows(c, "select id from sites")}
+    matching = no_scope = invalid = 0
+    for account in actual:
+        u = expected.get(account["id"])
+        if not u:
+            continue
+        try:
+            TypeAdapter(EmailStr).validate_python(u["email"])
+        except ValidationError:
+            invalid += 1
+        platform = u["role"] in {"super_admin", "admin"}
+        selected = set(
+            u.get("site_ids") or ([u["site_id"]] if u.get("site_id") else [])
+        )
+        permitted = sites if platform else selected.intersection(sites)
+        effective = (
+            sites
+            if account["role"] in {"super_admin", "admin"}
+            else set(account["site_ids"])
+        )
+        no_scope += not effective
+        matching += (
+            permitted == effective
+            and account["role"] == u["role"]
+            and account["email"] == u["email"].lower()
+        )
+    report(
+        "account_scope",
+        source=len(expected),
+        target=len(actual),
+        matched=matching,
+        without_access=no_scope,
+        invalid_email=invalid,
+    )
+    require(len(expected) == len(actual) == matching, "Account scope has changed")
+
+
 async def sample_check(c, source, session):
     """Recompute recent field samples in memory. Never retain the transport body."""
     import json
@@ -42,6 +93,7 @@ async def sample_check(c, source, session):
         )
     }
     samples = []
+    receipts = []
     skew = []
     skipped = 0
     requests = 0
@@ -53,6 +105,7 @@ async def sample_check(c, source, session):
         .limit(100)
     ):
         requests += 1
+        receipts.append(stamp(item))
         raw = item.get("raw_body") or ""
         try:
             payload = json.loads(raw)
@@ -101,6 +154,13 @@ async def sample_check(c, source, session):
         tags_tested=len({r["id"] for r in samples}),
         mapped_tags=len(tags),
         units_matched=units,
+        conversion_matched=sum(
+            t["id"] in original
+            and t["scale"] == float(original[t["id"]].get("scale") or 1)
+            and t["offset"] == float(original[t["id"]].get("offset") or 0)
+            for t in tags
+        ),
+        latest_receipt=max(receipts, default=None),
         median_clock_offset_s=round(median(skew)) if skew else None,
     )
     require(matched == len(samples), "Engineering verification failed")
@@ -253,6 +313,7 @@ async def reconcile(c, source, full=False):
                 ),
                 logs,
             )
+        await access_check(c, source, session)
         original = await sample_check(c, source, session)
     await run(
         c,
@@ -274,6 +335,32 @@ async def reconcile(c, source, full=False):
         for t in await values(c, site["id"])
     }
     populated = [t for t in original.values() if t.get("current_value") is not None]
+    deltas = [
+        (current[t["id"]]["ts"] - stamp(t, "last_update")).total_seconds()
+        for t in populated
+        if t.get("last_update")
+        and t["id"] in current
+        and current[t["id"]]["ts"] is not None
+    ]
+    preserved = 0
+    for t in populated:
+        if not t.get("last_update"):
+            continue
+        preserved += await scalar(
+            c,
+            "select exists(select 1 from readings where tag_id=:i and ts=:ts and value=:v)",
+            i=t["id"],
+            ts=stamp(t, "last_update"),
+            v=t["current_value"],
+        )
+    report(
+        "timestamps",
+        with_source_timestamp=len(deltas),
+        exact_history=preserved,
+        monitor_newer=sum(d > 0 for d in deltas),
+        monitor_older=sum(d < 0 for d in deltas),
+        max_difference_s=max(map(abs, deltas), default=0),
+    )
     report(
         "source_monitor",
         populated=len(populated),

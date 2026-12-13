@@ -104,6 +104,7 @@ def test_migration():
         ).inserted_id
         with pytest.raises(ValueError, match="Orphan"):
             await migrate(src, True)
+        await rehearse_archive(src)
         src.readings.delete_one({"_id": orphan})
         result = await migrate(src, True)
         assert (
@@ -149,3 +150,56 @@ def test_migration():
 
     asyncio.run(check())
     mongo.close()
+
+
+async def rehearse_archive(src):
+    """The disposable Mongo fixture has no replica set. Simulate only its snapshot context."""
+    import hashlib
+    import zlib
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    from bson import BSON
+    from app.database.catchup import reconcile
+    from app.database.migrate import Frozen, transfer
+    from app.database.shadow import COLLECTIONS
+
+    async with engine.connect() as c, c.begin() as tx:
+        await run(c, "create schema st_snapshot")
+        await run(
+            c,
+            "create table st_snapshot.blocks(name text,seq int,n int,payload bytea,sha text,primary key(name,seq))",
+        )
+        await run(
+            c,
+            "create table st_snapshot.manifest(name text primary key,n bigint,sha text)",
+        )
+        for name in COLLECTIONS:
+            data = list(src[name].find())
+            raw = b"".join(BSON.encode(x) for x in data)
+            h = hashlib.sha256(raw).hexdigest()
+            await run(
+                c,
+                "insert into st_snapshot.manifest values(:k,:n,:h)",
+                k=name,
+                n=len(data),
+                h=h,
+            )
+            await run(
+                c,
+                "insert into st_snapshot.blocks values(:k,0,:n,:b,:h)",
+                k=name,
+                n=len(data),
+                b=zlib.compress(raw),
+                h=h,
+            )
+        frozen = await Frozen().load(c)
+        await transfer(frozen, c)
+        assert (
+            await scalar(c, "select count(*) from st_snapshot.unassigned_readings") == 1
+        )
+        with patch.object(
+            MongoClient, "start_session", lambda self, **kw: nullcontext(None)
+        ):
+            first = await reconcile(c, src)
+            assert first["source"] == first["target"] == 3 and first["added"] == 0
+        await tx.rollback()

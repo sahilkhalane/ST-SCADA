@@ -17,7 +17,13 @@
 12. Extended the application shell, account menu and administration pages. Added saved themes, dashboard layouts, default screens, a factory equipment tree and report branding.
 13. Verified the upgrade on an isolated revision 001 preview. Compared both users, the assignment, four devices, twenty tags and one published mimic. Historical readings increased from 78,200 to 78,240 across the migration check. Archival with existing acknowledgements was exercised separately in the test database.
 
-## Known limitations and acceptance work
+## Operations update
+
+14. Added revision 003, security policy, optional authenticator enrollment, operational status, scoped audit filtering, acquisition diagnostics and scheduled backups.
+15. Implemented a private verified snapshot and incremental import path. Keep the original source authoritative until approved handover. See [migration](MIGRATION.md) for safeguards and exceptions.
+16. Improved feed scheduling, editor work per interaction and tag paging. Streamed single-tag and matrix CSV exports. XLSX, PDF and other report formats still materialize results. See [follow-up benchmarks](BENCHMARKS.md#phase-2-follow-up) and [verification](TESTS.md) for current performance and Docker evidence.
+
+## Earlier limitations recorded before revision 003
 
 - This is an engineering evaluation build. The supplied Git repository had no production dump, so 100% historical and visual parity with customer installations cannot be certified. Test an immutable, representative snapshot before migration. Verify site timezone, any same-name customers, orphaned records, retired tags, external backgrounds and nonstandard widgets manually.
 - A 15-minute ten-page run missed the display p95 target. The editor met the target in isolation and exceeded it during a parallel browser test. The 24-hour result covers a single simulated tag at the API. Browser rendering of eight simultaneous full-day histories and prolonged operation remain to be profiled.

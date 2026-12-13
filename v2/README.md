@@ -8,7 +8,7 @@ This directory is a standalone upgrade. The original application remains in the 
 
 ## Phase 2
 
-See the [upgrade guide and access model](docs/PHASE-2.md) before upgrading an existing database. Alembic revision 002 adds scoped roles, user profiles, session management, per-account preferences and customer branding. The original dark appearance remains the default.
+See the [upgrade guide and access model](docs/PHASE-2.md) before upgrading an existing database. Alembic revision 002 adds scoped roles, user profiles, session management, per-account preferences and customer branding. Revision 003 adds operational settings, MFA, audit context, gateway diagnostics and migration checkpoints. The original dark appearance remains the default.
 
 ## First start
 
@@ -44,4 +44,4 @@ The acquisition process holds a PostgreSQL advisory lock. One owner schedules ea
 
 ## Release status
 
-Use the test and performance reports before planning any installation. The build was exercised with isolated data and protocol emulators. Production data parity, real industrial installations and full Compose startup still require verification. The 15-minute test missed the live display latency goal. Keep this build off operational networks pending site acceptance and security review.
+The [latest verification](docs/TESTS.md) includes a full Compose smoke test and a 15-minute [performance rerun](docs/BENCHMARKS.md#phase-2-follow-up). Use the [migration guide](docs/MIGRATION.md) for a private PostgreSQL candidate. Confirm site permissions, missing tags, sender authentication, clock interpretation, production TLS, restore procedures and long-duration stability before switching any field traffic.

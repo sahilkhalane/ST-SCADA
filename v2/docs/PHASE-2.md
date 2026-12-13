@@ -9,7 +9,7 @@ This upgrade extends the existing monitoring application in v2. It uses the same
 1. Rehearse on a private restore. Follow [Operations](OPERATIONS.md) to take and validate a full PostgreSQL backup. Record the current application commit and keep the deployment secrets separate.
 2. Inspect existing user assignments. A non-platform identity belongs to one customer. Revision 002 retains assignment rows and chooses the customer of the earliest created assigned factory, using the factory ID to break ties. Other customers' factories become inaccessible to that identity. Review these assignments and provision separate identities where needed.
 3. Stop old API instances, web servers and workers before cutover. Use the existing database and environment configuration. Run the Compose init service, which upgrades Alembic to head, or run `python -m alembic upgrade head` from backend using the deployment virtual environment. Start the matching worker, API and frontend together.
-4. Confirm revision 002, check a sample of existing readings and published screens, compare acknowledgement counts and sign in as each intended role. Review all legacy admin accounts. Legacy admin retains Super Admin authority.
+4. Confirm revision 003, check a sample of existing readings and published screens, compare acknowledgement counts and sign in as each intended role. Review all legacy admin accounts. Legacy admin retains Super Admin authority.
 5. For rollback, restore the pre-upgrade backup to a separate database and point the previous build at it. Retain the upgraded database for reconciliation. There is no destructive downgrade.
 
 Use this query before upgrading to identify accounts to review.
@@ -59,7 +59,11 @@ The top-right account menu includes My Profile, Personal Settings, Appearance, N
 
 Preferences are stored in PostgreSQL. The browser remembers the most recent theme for startup. Follow System tracks the device setting. Customer accents are adjusted for contrast. The overview, runtime, thumbnails and designer use theme-aware canvases and labels. Authored text colors, background images and equipment colors are preserved. Notifications controls the header indicator. The alarm strip remains visible to authorized staff. The personal clock changes display times. Designer templates remain local to the browser.
 
-## Verification
+## Operations and security
+
+Open System Settings for platform policy, backup intervals and system information. Use Customers & Sites to manage customer branding and factory defaults. Under Personal Settings → Security, set a password and enroll an authenticator app. A temporary password requires replacement during login. Active Sessions supports device revocation. Audit Logs offers scoped filters and CSV export. Gateway Ingestion shows per-factory statistics and sanitized recent activity. Production disables simulation. See [service checks](OPERATIONS.md#phase-2-settings-and-service-checks) and the [current verification record](TESTS.md).
+
+## Verification of revision 002
 
 The production bundle passed TypeScript checks and the three Vitest tests. Four Playwright journeys passed on an isolated Chromium instance, including provisioning a custom role and a restricted user, logging in from two browser contexts, recovering the selected light theme and default screen, and revoking both sessions. The three earlier journeys exercise monitoring, disconnect recovery, reports, designer publication, version restoration, onboarding, gateway mapping and alarms.
 

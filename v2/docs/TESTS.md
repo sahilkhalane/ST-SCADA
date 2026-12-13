@@ -1,6 +1,22 @@
 # Verification record
 
-## Phase 2 regression run
+## Revision 003
+
+The backend regression suite covers authorization, account security, ingestion and migration. The migration fixture exercises a frozen archive with an orphan reading, a no-op catch-up, duplicate field times, preserved bcrypt login, an alarm acknowledgement and a deliberately mismatched engineering sample. It uses a disposable standalone MongoDB with the snapshot context mocked. Live migration requires snapshot sessions and a change stream. Keep any customer-specific evidence outside this repository.
+
+| Check | Result |
+|---|---|
+| Backend tests | 28 passed, including the MongoDB fixture |
+| Frontend | Production build and three unit tests passed. Vite warned about chunk size |
+| Chromium | Five journeys passed, including security settings, system health, gateway monitoring and audit filters |
+| Production-mode loopback | TLS with a locally trusted temporary certificate, strict secure HTTP-only cookie, rejected foreign origin, WSS snapshot, health recovery after two interrupted idle connections and clean API shutdown |
+| Database restore | PostgreSQL 16 dump restored to a separate synthetic database with 20 tags, 800 readings, one screen and one account |
+| Docker Compose | [Hosted workflow](https://github.com/sahilkhalane/ST-SCADA/actions/runs/49154922427) built the stack, started the database, initialization, API, worker and web tier, checked login and backup, and restarted services |
+| Performance | [Follow-up measurements](BENCHMARKS.md#phase-2-follow-up) cover live display, editor latency and historical queries |
+
+These tests exclude a full-day soak, external certificate renewal, an actual production restore and physical gateway reconfiguration. Keep site acceptance separate from automated tests.
+
+## Phase 2 regression run for revision 002
 
 [Phase 2 test scope](PHASE-2.md#verification) covers 26 backend tests, 3 frontend unit tests and 4 browser tests. Ruff E4, E7, E9, F and I passed. The refreshed OpenAPI document has 53 HTTP paths. The build still emits Vite chunk size warnings and dependency annotation warnings.
 
