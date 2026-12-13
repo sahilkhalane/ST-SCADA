@@ -10,9 +10,12 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 engine = create_async_engine(
-    os.environ["DATABASE_URL"],
+    os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+asyncpg://", 1),
     pool_pre_ping=True,
-    pool_size=12,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "12")),
+    max_overflow=int(os.getenv("DB_OVERFLOW", "8")),
+    pool_recycle=1800,
+    hide_parameters=True,
     connect_args={"server_settings": {"timezone": "UTC"}},
 )
 

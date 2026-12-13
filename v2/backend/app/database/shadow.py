@@ -152,6 +152,10 @@ async def run():
         source = client[os.environ["DB_NAME"]]
         if stage == "inventory":
             inventory(source)
+        elif stage == "snapshot":
+            from app.database.archive import snapshot
+
+            await snapshot(source)
         else:
             raise ValueError("Unknown stage")
     report("complete")
