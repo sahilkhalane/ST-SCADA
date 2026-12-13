@@ -202,10 +202,21 @@ if __name__ == "__main__":
     except Exception as exc:
         # Never log the exception text or the source document.
         tb = exc.__traceback__
-        while tb.tb_next and "/app/" in tb.tb_next.tb_frame.f_code.co_filename:
+        frames = []
+        while tb:
+            if (
+                "/app/" in tb.tb_frame.f_code.co_filename
+                and "site-packages" not in tb.tb_frame.f_code.co_filename
+            ):
+                frames.append(tb)
             tb = tb.tb_next
+        tb = frames[-1] if frames else exc.__traceback__
         report(
             "stopped",
+            trace=[
+                (os.path.basename(x.tb_frame.f_code.co_filename), x.tb_lineno)
+                for x in frames
+            ][-5:],
             file=os.path.basename(tb.tb_frame.f_code.co_filename),
             errors=[(x["type"], x["loc"]) for x in exc.errors()][:3]
             if type(exc).__name__ == "ValidationError"

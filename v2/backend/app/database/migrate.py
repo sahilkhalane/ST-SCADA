@@ -116,6 +116,28 @@ async def transfer(source, c):
     tags = {}
     assets = {}
     mirrors = 0
+    stale_assignments = unbound = missing_assets = 0
+    if isinstance(source, Frozen):
+        all_sites = {x["id"] for x in source.sites}
+        all_tags = {x["id"]: x.get("site_id") for x in source.tags}
+        report(
+            "preflight",
+            missing_sites=sum(x.get("site_id") not in all_sites for x in source.mimics),
+            stale_user_sites=sum(
+                x.get("site_id") not in all_sites and bool(x.get("site_id"))
+                for x in source.users
+            ),
+            missing_bindings=sum(
+                bool(w.get("tag_id")) and w["tag_id"] not in all_tags
+                for x in source.mimics
+                for w in x.get("widgets", [])
+            ),
+            invalid_alarms=sum(
+                x.get("site_id") not in all_sites for x in source.alarms
+            ),
+            historical_tags=sum(x.get("tag_id") not in all_tags for x in source.alarms),
+            image_refs=sum(bool(x.get("background_url")) for x in source.mimics),
+        )
     # A production import must never start simulated acquisition.
     sim = False
     for r in source.sites.find():
@@ -148,6 +170,10 @@ async def transfer(source, c):
             ts=stamp(u, "created_at"),
         )
         for s in set(u.get("site_ids") or ([u["site_id"]] if u.get("site_id") else [])):
+            if isinstance(source, Frozen) and s not in sites:
+                # The archived BSON keeps the original reference. A missing factory cannot grant access.
+                stale_assignments += 1
+                continue
             require(s in sites, "Orphan user assignment " + u["id"])
             await run(c, "insert into user_sites values(:i,:s)", i=u["id"], s=s)
     await run(
@@ -188,6 +214,10 @@ async def transfer(source, c):
         require(s in sites, "Orphan mimic " + i)
         for w in m.get("widgets", []):
             if w.get("tag_id"):
+                if isinstance(source, Frozen) and w["tag_id"] not in tags:
+                    # Retain the exact binding as unavailable. Never substitute an unrelated signal.
+                    unbound += 1
+                    continue
                 require(
                     tags.get(w["tag_id"]) == s,
                     "Orphan binding " + i + " / " + w["tag_id"],
@@ -226,6 +256,12 @@ async def transfer(source, c):
             b=stamp(m, "updated_at"),
             i=i,
         )
+    report(
+        "references",
+        unbound=unbound,
+        missing_assets=missing_assets,
+        unavailable_assignments=stale_assignments,
+    )
     linked = {k[0] for k in assets}
     for image in source.images.find():
         if image["id"] not in linked:
