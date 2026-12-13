@@ -402,14 +402,33 @@ async def transfer(source, c):
     )
     partitions = set()
     driver = (await c.get_raw_connection()).driver_connection
-    seen = 0
+    # No invented devices, tags or memberships. Isolate unmapped history from live reads.
+    if isinstance(source, Frozen):
+        await run(
+            c,
+            "create table st_snapshot.unassigned_readings(site_id text,tag_id text,ts timestamptz,value float8,status text,sample_id text primary key)",
+        )
+    seen = archived = 0
+    missing_tags = set()
+    missing_sites = set()
+    history = (
+        "(select tag_id,ts,value from readings union all select tag_id,ts,value from st_snapshot.unassigned_readings) h"
+        if isinstance(source, Frozen)
+        else "readings"
+    )
     latest_id = None
     lo = hi = None
     by_tag = {}
     async for batch in reading_batches(source, c):
-        data = []
+        data, unassigned = [], []
         for r in batch:
-            require(tags.get(r["tag_id"]) == r["site_id"], "Orphan reading")
+            mapped = tags.get(r["tag_id"]) == r["site_id"]
+            if not mapped:
+                require(isinstance(source, Frozen), "Orphan reading")
+                archived += 1
+                missing_tags.add(r["tag_id"])
+                if r["site_id"] not in sites:
+                    missing_sites.add(r["site_id"])
             ts = stamp(r)
             if (ts.year, ts.month) not in partitions:
                 await create(c, ts, 1)
@@ -425,7 +444,7 @@ async def transfer(source, c):
             summary[1] = min(summary[1], r["value"])
             summary[2] = max(summary[2], r["value"])
             summary[3] += r["value"]
-            data.append(
+            (data if mapped else unassigned).append(
                 (
                     r["site_id"],
                     r["tag_id"],
@@ -440,7 +459,11 @@ async def transfer(source, c):
             records=data,
             columns=["site_id", "tag_id", "ts", "value", "status", "sample_id"],
         )
-        seen += len(data)
+        if unassigned:
+            await driver.copy_records_to_table(
+                "unassigned_readings", schema_name="st_snapshot", records=unassigned
+            )
+        seen += len(data) + len(unassigned)
         if seen % 600000 == 0:
             report("importing", count=seen)
     if latest_id:
@@ -453,7 +476,7 @@ async def transfer(source, c):
 
     for group in await rows(
         c,
-        "select tag_id,count(*) n,min(value) lo,max(value) hi,sum(value) total from readings group by tag_id",
+        f"select tag_id,count(*) n,min(value) lo,max(value) hi,sum(value) total from {history} group by tag_id",
     ):
         n, low, high, total = by_tag.pop(group["tag_id"])
         require(
@@ -465,11 +488,19 @@ async def transfer(source, c):
         )
     require(
         not by_tag
-        and await one(c, "select min(ts) lo,max(ts) hi from readings")
+        and await one(c, f"select min(ts) lo,max(ts) hi from {history}")
         == dict(lo=lo, hi=hi),
         "Reading range mismatch",
     )
-    report("values_checked", count=seen, first=lo, last=hi)
+    report(
+        "values_checked",
+        count=seen,
+        first=lo,
+        last=hi,
+        unassigned=archived,
+        missing_tags=len(missing_tags),
+        missing_sites=len(missing_sites),
+    )
     await run(
         c,
         """insert into latest(site_id,tag_id,ts,value,status,quality,source)
@@ -479,7 +510,9 @@ async def transfer(source, c):
     actual = {}
     for k, n in counts.items():
         dest = k if k != "images" else "assets"
-        actual[k] = await scalar(c, f"select count(*) from {dest}")
+        actual[k] = await scalar(
+            c, f"select count(*) from {history if k == 'readings' else dest}"
+        )
         require(
             actual[k] == n + (mirrors if k == "images" else 0), "Count mismatch " + k
         )
