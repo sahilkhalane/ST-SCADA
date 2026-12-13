@@ -20,6 +20,14 @@ async def reconcile(c, source, full=False):
     )
     require(cursor and ObjectId.is_valid(cursor), "Missing import cursor")
     tags = {t["id"]: t["site_id"] for t in await rows(c, "select id,site_id from tags")}
+    archived = await scalar(
+        c, "select to_regclass('st_snapshot.unassigned_readings') is not null"
+    )
+    history = (
+        "(select ts from readings where source='legacy' union all select ts from st_snapshot.unassigned_readings) h"
+        if archived
+        else "(select ts from readings where source='legacy') h"
+    )
     # A delayed or restarted sender can insert an arbitrarily old process timestamp.
     # Overlap Mongo insertion time as well. Count mismatch triggers a complete idempotent scan.
     lower = ObjectId.from_datetime(
@@ -43,10 +51,8 @@ async def reconcile(c, source, full=False):
             ):
                 records = []
                 for r in batch:
-                    require(
-                        tags.get(r["tag_id"]) == r["site_id"],
-                        "Invalid reading relationship",
-                    )
+                    if tags.get(r["tag_id"]) != r["site_id"]:
+                        require(archived, "Invalid reading relationship")
                     high = max(high, r["_id"])
                     records.append(
                         (
@@ -62,18 +68,21 @@ async def reconcile(c, source, full=False):
                 total += await scalar(
                     c,
                     """with added as (insert into readings(site_id,tag_id,ts,value,status,sample_id)
-                    select * from arriving on conflict do nothing returning 1) select count(*) from added""",
+                    select a.* from arriving a join tags t on t.id=a.tag_id and t.site_id=a.site_id on conflict do nothing returning 1) select count(*) from added""",
                 )
+                if archived:
+                    total += await scalar(
+                        c,
+                        """with added as (insert into st_snapshot.unassigned_readings select a.* from arriving a where not exists(select 1 from tags t where t.id=a.tag_id and t.site_id=a.site_id) on conflict do nothing returning 1) select count(*) from added""",
+                    )
                 await run(c, "truncate arriving")
 
         await read({} if full else {"_id": {"$gte": lower}})
         expected = source.readings.count_documents({}, hint="_id_", session=session)
-        actual = await scalar(c, "select count(*) from readings where source='legacy'")
+        actual = await scalar(c, "select count(*) from " + history)
         if actual < expected and not full:
             await read({})
-            actual = await scalar(
-                c, "select count(*) from readings where source='legacy'"
-            )
+            actual = await scalar(c, "select count(*) from " + history)
         require(
             actual == expected, "History diverged, preserve both sources for review"
         )
@@ -165,7 +174,7 @@ async def reconcile(c, source, full=False):
         target=actual,
         alarms=len(alarms),
         acknowledgements=len(acks),
-        **await one(c, "select min(ts) first,max(ts) last from readings"),
+        **await one(c, "select min(ts) first,max(ts) last from " + history),
     )
     await run(
         c,
