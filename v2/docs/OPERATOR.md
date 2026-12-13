@@ -1,5 +1,7 @@
 # Operator and engineering guide
 
+See [Phase 2](PHASE-2.md) for current user management, organization setup, role permissions, appearance and preferences.
+
 ## Demonstration
 
 1. On an isolated fresh demo, select Pune Plant 01. Overview shows the published Boiler House & Steam Distribution drawing and a row of pinned instruments. The Simulation badge identifies the scenario. Click any instrument for its value, equipment, unit, limits, current quality, last update and recent history.

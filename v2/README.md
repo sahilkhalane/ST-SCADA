@@ -6,6 +6,10 @@ Steam Tech Controls Pvt. Ltd. · Monitoring only · Engineering evaluation build
 
 This directory is a standalone upgrade. The original application remains in the parent project on the GitHub branch. No PLC write, equipment command, or setpoint operation is included. Start with an isolated demo database. A fresh demo includes an editable boiler house, four simulated devices, twenty tags, a published process screen and a mixed alarm scenario. Changing the demonstration scenario only changes synthetic samples.
 
+## Phase 2
+
+See the [upgrade guide and access model](docs/PHASE-2.md) before upgrading an existing database. Alembic revision 002 adds scoped roles, user profiles, session management, per-account preferences and customer branding. The original dark appearance remains the default.
+
 ## First start
 
 Install Docker Engine with Compose v2 or Docker Desktop with Linux containers. Work from the directory containing this README and compose.yaml. Copy .env.example to .env. Set ADMIN_EMAIL to an operator email, ADMIN_PASSWORD to a unique 16–72 byte password and POSTGRES_PASSWORD to a separate, random 32-byte hexadecimal string. Keep the local demo on loopback. No credentials are shipped.
@@ -34,7 +38,7 @@ Open [ST-SCADA](http://localhost:3000) and sign in with the configured administr
 
 The Vite client uses strict TypeScript, React Router, TanStack Query, Zustand, React Hook Form and Zod, Tailwind, a typed version of the original shadcn button, Radix Dialog, Lucide, local Inter and IBM Plex Mono fonts, custom SVG and ECharts. The browser keeps short histories, renders current values from the socket, and fetches full configurations separately. Each diagram uses Scene and ObjectView in the designer, preview and runtime.
 
-FastAPI serves scoped REST and WebSocket requests. SQLAlchemy Core with asyncpg runs parameterized PostgreSQL statements. Tables and constraints are defined in [Alembic revision 001](backend/migrations/versions/001_core.sql). Configuration JSON is separate from normalized factory and device relationships. Image bytes are stored once per asset. Draft and published versions are distinct. Historical timestamps are UTC with monthly partitions, a default partition and no automatic pruning. Reports use the factory timezone. Redis and TimescaleDB are omitted.
+FastAPI serves scoped REST and WebSocket requests. SQLAlchemy Core with asyncpg runs parameterized PostgreSQL statements. Tables and constraints are defined in [revision 001](backend/migrations/versions/001_core.sql) and [revision 002](backend/migrations/versions/002_access.sql). Configuration JSON is separate from normalized factory and device relationships. Image bytes are stored once per asset. Draft and published versions are distinct. Historical timestamps are UTC with monthly partitions, a default partition and no automatic pruning. Reports use the factory timezone. Redis and TimescaleDB are omitted.
 
 The acquisition process holds a PostgreSQL advisory lock. One owner schedules each factory simulator or read-only device connector independently of browser count. A separate FastAPI process accepts authenticated gateway posts. The same recording service applies engineering conversion, writes batches, updates latest state, and reconciles alarms in a transaction. Per-factory socket caches coalesce concurrent readers. A snapshot on reconnect restores current state. A socket is a live view, not a lossless historical event stream.
 

@@ -1,5 +1,11 @@
 # Verification record
 
+## Phase 2 regression run
+
+[Phase 2 test scope](PHASE-2.md#verification) covers 26 backend tests, 3 frontend unit tests and 4 browser tests. Ruff E4, E7, E9, F and I passed. The refreshed OpenAPI document has 53 HTTP paths. The build still emits Vite chunk size warnings and dependency annotation warnings.
+
+## Original baseline
+
 Run date 13 December 2026. All data and network endpoints used for development were isolated fixtures. No real plant, customer database, or physical controls were accessed.
 
 | Check | Result | Coverage |

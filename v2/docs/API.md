@@ -1,6 +1,6 @@
 # API and gateway migration
 
-Use [the generated OpenAPI schema](openapi.json) or /api/docs on a running instance for the request models. All routes below use /api. Supply site_id as a query parameter for a specific factory unless it appears in the body or path. IDs are opaque strings. All timestamps are UTC on the wire. Clients display the selected factory's IANA timezone.
+Use [the generated OpenAPI schema](openapi.json) or /api/docs on a running instance for the request models. All routes below use /api. Supply site_id as a query parameter for a specific factory unless it appears in the body or path. IDs are opaque strings. All timestamps are UTC on the wire. The client displays the personal timezone when selected and falls back to the factory timezone.
 
 ## Session and access
 
@@ -17,6 +17,15 @@ POST /auth/login takes JSON email and password. It sets an HttpOnly SameSite=Str
 | Assets | POST /upload/image accepts site_id and data_url, returns id, url, width and height. GET /images/{id} requires access and supports private ETag revalidation. Prefer uploaded images to external links. |
 | Reports | GET /reports with site_id, start, end, kind and fmt. Kinds are single with tag_id, matrix, hour, day, month, alarms, availability. Formats are json, csv, xlsx and pdf. preview=true limits JSON preview to 100 rows and includes the full count. GET /reports/all_tags retains the matrix JSON contract. |
 | Diagnostics | GET /health checks the database and worker lock. GET /settings, /ingest/info and /ingest/log require engineering access and site_id. PUT /settings accepts simulator_enabled and scenario. |
+
+## Phase 2 access contracts
+
+- GET /auth/me returns effective permissions, factory IDs, optional screen IDs, preferences and account metadata. GET /sites supplies scoped navigation and branding. GET /monitor supplies display metadata without full connector configuration.
+- GET /users accepts q, role, status, customer_id, site_id, sort, desc, page and size. With size set, the response contains items and total. Omitting size retains the original array contract. POST /auth/register is an authenticated administration operation. DELETE /users/{id} archives the identity.
+- GET /users/{id}/history accepts login=true for login events and offset for pagination. GET /users/{id}/sessions lists opaque session IDs. DELETE the same path with session=ID to revoke one, or omit the parameter to revoke all. Use me for your own ID.
+- PUT /me/profile, /me/preferences and /me/password change personal information, display options and the password. The password change requires the current password. PUT /users/{id} is an administrative replacement operation, including optional password reset.
+- GET /roles returns modules, actions and permitted roles. Super Admins create custom roles through POST /roles and update or remove them through PUT or DELETE /roles/{name}. Permissions use module.action identifiers. GET /users/screens?site_id=SITE lists assignable screens.
+- Report previews require reports.view. Downloads and full JSON exports require reports.export. Unbucketed trend history requires trends.export. User changes and role changes invalidate the affected sessions. See [Phase 2](PHASE-2.md) for site, screen and delegation rules.
 
 ## Migrate a gateway
 
@@ -39,4 +48,4 @@ curl --fail-with-body "$BASE/api/log" -H "X-API-Key: $GATEWAY_KEY" -H 'Content-T
 
 ## Live subscription
 
-Connect to /api/ws?site_id=SITE&ids=ID1,ID2 using wss over the authenticated origin. Browser sessions use the cookie. Omitting ids selects the whole site. Each envelope includes type, seq, ts, summary, values and removed. The first type is snapshot. Subsequent delta messages include changed readings and removed IDs. A heartbeat arrives at idle around every four seconds. A reading includes id, device_id, value, ts, source, status and quality. A stale, lost, blocked, offline or bad reading must never be rendered as a valid stopped state. The client reconnects after a sequence break or missed heartbeat, then replaces state from a fresh snapshot. Query history for any intervening samples. Devices continue to be acquired without viewers.
+Connect to /api/ws?site_id=SITE&ids=ID1,ID2 using wss over the authenticated origin. Browser sessions use the cookie. Omitting ids selects all authorized signals for that site. Each envelope includes type, seq, ts, summary, values and removed. The first type is snapshot. Subsequent delta messages include changed readings and removed IDs. A heartbeat arrives at idle around every four seconds. A reading includes id, device_id, value, ts, source, status and quality. A stale, lost, blocked, offline or bad reading must never be rendered as a valid stopped state. The client reconnects after a sequence break or missed heartbeat, then replaces state from a fresh snapshot. Query history for any intervening samples. Devices continue to be acquired without viewers.
