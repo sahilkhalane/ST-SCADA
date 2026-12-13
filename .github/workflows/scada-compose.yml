@@ -1,0 +1,17 @@
+name: ST-SCADA container checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [upgrade/st-scada-2]
+    paths: ['v2/compose.yaml', 'v2/backend/**', 'v2/frontend/**', '.github/workflows/scada-compose.yml']
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash v2/benchmarks/compose-smoke.sh
