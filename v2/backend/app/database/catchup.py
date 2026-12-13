@@ -10,6 +10,103 @@ from app.database.migrate import chunked, require, stamp
 from app.database.shadow import report
 
 
+async def sample_check(c, source, session):
+    """Recompute recent field samples in memory. Never retain the transport body."""
+    import json
+    from collections import defaultdict
+    from statistics import median
+    from urllib.parse import parse_qsl
+
+    from app.api.ingestion import DEV, WHEN, field
+    from app.repositories.config import configs
+    from app.services.readings import sample
+    from app.services.timestamps import parse
+
+    mapped = defaultdict(list)
+    for t in await configs(c, "tags"):
+        if t["external_id"] and t["param_name"]:
+            mapped[t["external_id"], t["param_name"]].append(t)
+    original = {
+        t["id"]: t
+        for t in source.tags.find(
+            {},
+            {
+                "id": 1,
+                "unit": 1,
+                "scale": 1,
+                "offset": 1,
+                "current_value": 1,
+                "last_update": 1,
+            },
+            session=session,
+        )
+    }
+    samples = []
+    skew = []
+    skipped = 0
+    requests = 0
+    for item in (
+        source.ingest_log.find(
+            {"accepted": {"$gt": 0}}, {"raw_body": 1, "ts": 1}, session=session
+        )
+        .sort("ts", -1)
+        .limit(100)
+    ):
+        requests += 1
+        raw = item.get("raw_body") or ""
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            payload = dict(parse_qsl(raw))
+        records = (
+            payload.get("readings", payload) if isinstance(payload, dict) else payload
+        )
+        for record in records if isinstance(records, list) else [records]:
+            if not isinstance(record, dict) or not field(record, WHEN):
+                skipped += 1
+                continue
+            device = str(field(record, DEV)).strip()
+            for key, value in record.items():
+                matches = mapped.get((device, key), [])
+                if len(matches) != 1:
+                    continue
+                t = matches[0]
+                try:
+                    # V1 stores timestamps without a zone as UTC. Preserve that convention for this comparison.
+                    ts = parse(field(record, WHEN))
+                    computed = sample(t, value, ts, "gateway")["value"]
+                except (TypeError, ValueError, OverflowError):
+                    skipped += 1
+                    continue
+                samples.append(dict(id=t["id"], ts=ts, value=computed))
+                skew.append((ts - stamp(item)).total_seconds())
+    matched = await scalar(
+        c,
+        """select count(*) from jsonb_to_recordset(cast(:s as jsonb)) a(id text,ts timestamptz,value float8)
+        where exists (select from readings r where r.tag_id=a.id and r.ts=a.ts and r.value=a.value and source='legacy')""",
+        s=js(samples),
+    )
+    tags = [t for group in mapped.values() for t in group]
+    units = sum(
+        t["id"] in original
+        and (t.get("unit") or "") == (original[t["id"]].get("unit") or "")
+        for t in tags
+    )
+    report(
+        "field_samples",
+        requests=requests,
+        checked=len(samples),
+        matched=matched,
+        skipped=skipped,
+        tags_tested=len({r["id"] for r in samples}),
+        mapped_tags=len(tags),
+        units_matched=units,
+        median_clock_offset_s=round(median(skew)) if skew else None,
+    )
+    require(matched == len(samples), "Engineering verification failed")
+    return original
+
+
 async def reconcile(c, source, full=False):
     require(
         await scalar(c, "select pg_try_advisory_xact_lock(479205)"),
@@ -156,6 +253,7 @@ async def reconcile(c, source, full=False):
                 ),
                 logs,
             )
+        original = await sample_check(c, source, session)
     await run(
         c,
         """insert into latest(site_id,tag_id,ts,value,status,quality,source)
@@ -167,6 +265,30 @@ async def reconcile(c, source, full=False):
         c,
         "update migration_progress set cursor_id=:x,updated_at=clock_timestamp() where source='readings'",
         x=str(high),
+    )
+    from app.websocket.feed import values
+
+    current = {
+        t["id"]: t
+        for site in await rows(c, "select id from sites")
+        for t in await values(c, site["id"])
+    }
+    populated = [t for t in original.values() if t.get("current_value") is not None]
+    report(
+        "source_monitor",
+        populated=len(populated),
+        matched=sum(
+            t["id"] in current and t["current_value"] == current[t["id"]]["value"]
+            for t in populated
+        ),
+        same_time=sum(
+            t["id"] in current
+            and t.get("last_update")
+            and stamp(t, "last_update") == current[t["id"]]["ts"]
+            or False
+            for t in populated
+        ),
+        future=sum(t["quality"] == "bad" for t in current.values()),
     )
     summary = dict(
         added=total,

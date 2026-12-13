@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import os
 import secrets
 
@@ -8,6 +9,7 @@ import pytest
 from pymongo import MongoClient
 from test_workflows import picture
 
+from app.database.catchup import sample_check
 from app.database.db import engine, now, one, run, scalar
 from app.database.migrate import migrate
 
@@ -120,6 +122,27 @@ def test_migration():
                 pw.encode(),
                 (await scalar(c, "select password_hash from users")).encode(),
             )
+        sample_at = src.readings.find_one({})["ts"].isoformat()
+        src.ingest_log.insert_one(
+            dict(
+                accepted=1,
+                ts=ts,
+                raw_body=json.dumps(
+                    {"readings": {"DeviceID": "1", "DT": sample_at, "P1": "2200"}}
+                ),
+            )
+        )
+        async with engine.begin() as c:
+            await sample_check(c, src, None)
+            src.ingest_log.insert_one(
+                dict(
+                    accepted=1,
+                    ts=ts,
+                    raw_body="DeviceID=1&DT=" + sample_at + "&P1=3500",
+                )
+            )
+            with pytest.raises(ValueError, match="Engineering verification"):
+                await sample_check(c, src, None)
         with pytest.raises(ValueError, match="empty"):
             await migrate(src, True)
         await engine.dispose()

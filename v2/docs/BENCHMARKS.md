@@ -53,3 +53,20 @@ Subsequent measurements used a freshly initialized PostgreSQL 16.16 instance in 
 [Editor test](../frontend/perf/editor.mjs) creates a temporary diagram with 150 bound value objects at 1920 × 1080. It measures 100 alternating synthetic arrow-key moves from keydown to SVG transform change plus two animation frames. The test removes its diagram afterwards. Set ADMIN_EMAIL, ADMIN_PASSWORD, BASE_URL and CHROME to the isolated demo values, then run node perf/editor.mjs in frontend. Build mode and concurrent workload varied. No improvement is attributed to a single change. Pointer drag, dense piping and 4K interaction latency remain unmeasured.
 
 [Trend test](../benchmarks/trend.py) ran an authenticated in-process ASGI request over 86,400 one-second synthetic points, one tag and 650 buckets. There were 1,300 extrema points returned. The first request took 492.0 ms. The ten warm response times in milliseconds were 388.6, 370.9, 355.0, 436.9, 351.3, 374.4, 415.9, 502.4, 381.3 and 425.3. The p95 uses nearest rank. Network transit and ECharts paint are excluded. For reproduction, use another fresh scada_benchmark database prepared by the benchmark seed with the worker stopped, and run PYTHONPATH=. python ../benchmarks/trend.py from backend.
+
+## Phase 2 follow-up
+
+The [15-minute rerun](../benchmarks/sustained.json) used 10 independent Chromium contexts with a single test identity, one visible page per context, 150 bound SVG values per page, 1,000 one-second simulated tags and the same frame proxy. Shared feed snapshots coalesce changes across viewers. Set SEPARATE=1, MINUTES=15 and RESULTS to a new file path for the browser harness. Readings were counted over the half-open interval starting at 2026-12-13T19:25:47.482Z and ending 900 seconds later.
+
+| Measure | Observed |
+|---|---|
+| Duration | 900.167 seconds |
+| Database | 900 batches of exactly 1,000 rows, 900,000 total |
+| Browser | 9,020 callbacks across 10 connected viewers, zero sequence gaps |
+| Sample to React commit / second frame p95 | 333 ms / 391 ms |
+| Summed sampled JS heap | 37–44 MB, 43 MB at completion |
+| Eight concurrent warm API trends | 218 ms maximum over 16 minute samples, 21–921 minimum source points per line in a 24-hour query window |
+
+A separate 24-hour test queried 8 synthetic series of 86,400 one-second readings each with 650 buckets. Authenticated ASGI requests ran concurrently on the local PostgreSQL restore. The first group took 1,142 ms. Warm groups took 1,055, 955, 1,010, 1,173, 1,121 and 950 ms. The API result excludes wire latency and chart rendering.
+
+The [first editor pass](../benchmarks/editor-operations.json) exceeded 100 ms p95. With memoized choices and reduced editor repaint scope, the [repeat](../benchmarks/editor-tuned.json) gave a 49 ms median, 92.4 ms p95 and 368.6 ms maximum over 100 interactions. Results vary with competing work. The full monitoring shell, long-running process memory, real network jitter and a 24-hour soak still need deployment testing.

@@ -456,6 +456,7 @@ export const ObjectView = memo(function ObjectView({
     </g>
   );
 });
+const SceneMaterials = memo(Materials);
 export function Scene({
   doc,
   selected,
@@ -486,7 +487,7 @@ export function Scene({
       height="100%"
       style={{ display: "block" }}
     >
-      <Materials />
+      <SceneMaterials />
       {doc.background_url && (
         <image
           href={doc.background_url}

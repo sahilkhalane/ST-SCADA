@@ -445,3 +445,9 @@ summary {
   padding-top: 16px;
   margin-top: 20px;
 }
+
+.editor .library,
+.editor .stage,
+.editor .properties {
+  contain: layout paint style;
+}

@@ -584,6 +584,20 @@ function Editor({ source }: { source: Diagram }) {
       ),
     [filter],
   );
+  const tagOptions = useMemo(
+    () =>
+      tags.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.name}
+        </option>
+      )),
+    [tags],
+  );
+  const available = useMemo(() => new Set(tags.map((t) => t.id)), [tags]);
+  const missing = doc.widgets.reduce(
+    (n, x) => n + Number(!!x.tag_id && !available.has(x.tag_id)),
+    0,
+  );
   const tagSelect = (key: "tag_id" | "fault" | "visible", title: string) => (
     <label>
       {title}
@@ -592,11 +606,12 @@ function Editor({ source }: { source: Diagram }) {
         onChange={(e) => edit({ [key]: e.target.value })}
       >
         <option value="">None</option>
-        {tags.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.name}
+        {w?.[key] && !available.has(w[key]!) && (
+          <option value={w[key]} disabled>
+            Unavailable · rebind signal
           </option>
-        ))}
+        )}
+        {tagOptions}
       </select>
     </label>
   );
@@ -862,7 +877,11 @@ function Editor({ source }: { source: Diagram }) {
           </div>
           <small>
             {doc.bg_width} × {doc.bg_height} &nbsp; · &nbsp;{" "}
-            {doc.widgets.length} objects &nbsp; · &nbsp;{" "}
+            {doc.widgets.length} objects{" "}
+            {missing > 0 && (
+              <span className="warning">· {missing} missing tag bindings </span>
+            )}{" "}
+            &nbsp; · &nbsp;{" "}
             {mode === "Connect"
               ? sel.length
                 ? "Select destination"

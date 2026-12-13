@@ -20,6 +20,8 @@ import { Scene } from "./Renderer";
 import { normalize, subscriptions } from "./library";
 export function Drawing({ d }: { d: Diagram }) {
   const doc = useMemo(() => normalize(d), [d]);
+  const { map } = usePlant();
+  const missing = doc.widgets.filter((w) => w.tag_id && !map[w.tag_id]).length;
   useSubscription(subscriptions(doc));
   useSparks(
     doc.widgets
@@ -44,6 +46,9 @@ export function Drawing({ d }: { d: Diagram }) {
         <button title="Zoom in" onClick={() => set(Math.min(5, scale + 0.25))}>
           <ZoomIn />
         </button>
+        {missing > 0 && (
+          <span className="warning">{missing} missing tag bindings</span>
+        )}
       </div>
       <div className="scroll">
         <div style={{ width: scale * 100 + "%", height: scale * 100 + "%" }}>

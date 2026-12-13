@@ -13,7 +13,8 @@ test("operations dashboard, policy, authenticated sessions and scoped audit", as
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByTitle("System Settings").click();
   await expect(page.getByLabel("Default timezone")).toBeVisible();
-  await page.getByLabel("Gateway timeout").fill("75");
+  const timeout = page.getByLabel("Gateway timeout");
+  await timeout.fill((await timeout.inputValue()) === "75" ? "60" : "75");
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(
     page.getByText("System settings saved", { exact: true }),

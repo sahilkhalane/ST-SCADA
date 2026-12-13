@@ -1,10 +1,10 @@
 # API and gateway migration
 
-Use [the generated OpenAPI schema](openapi.json) or /api/docs on a running instance for the request models. All routes below use /api. Supply site_id as a query parameter for a specific factory unless it appears in the body or path. IDs are opaque strings. All timestamps are UTC on the wire. The client displays the personal timezone when selected and falls back to the factory timezone.
+Use [the generated OpenAPI schema](openapi.json) or /api/docs on a development instance for the request models. All routes below use /api. Supply site_id as a query parameter for a specific factory unless it appears in the body or path. IDs are opaque strings. All timestamps are UTC on the wire. The client displays the personal timezone when selected and falls back to the factory timezone.
 
 ## Session and access
 
-POST /auth/login takes JSON email and password. It sets an HttpOnly SameSite=Strict session cookie and returns user and token for bearer compatibility. Supply either the cookie or Authorization with a Bearer token. Sessions expire after 12 hours by default. POST /auth/logout revokes the current session. GET /auth/me checks it. Members of admin and super_admin have global scope. Plant admins and clients are restricted to their assignments. User updates invalidate that user's sessions. A 401 calls for authentication, 403 indicates permission failure, 404 an unavailable record, 409 a duplicate or stale revision, 422 invalid input and 429 rate limiting. Do not retry a configuration mutation blindly.
+POST /auth/login takes JSON email and password. It sets an HttpOnly SameSite=Strict session cookie and returns the user. Production and browser login responses omit the bearer token. Production requires an allowed HTTPS Origin on browser mutations. Same-origin non-browser authentication can use the X-SCADA-Request header with value 1. An enrolled account also supplies its authenticator code. Sessions expire after 12 hours by default. POST /auth/logout revokes the current session. GET /auth/me checks it. Members of admin and super_admin have global scope. Plant admins and clients are restricted to their assignments. User updates invalidate that user's sessions. A 401 calls for authentication, 403 indicates permission failure, 404 an unavailable record, 409 a duplicate or stale revision, 422 invalid input and 429 rate limiting. Do not retry a configuration mutation blindly.
 
 | Group | Contract |
 |---|---|
@@ -42,10 +42,16 @@ curl --fail-with-body "$BASE/api/log" -H "X-API-Key: $GATEWAY_KEY" -H 'Content-T
 {"readings":[{"DeviceId":1,"P1":"1305","Date":1771113600},{"device_id":"2","P8":53.5,"ts":1771113600000}]}
 ```
 
-4. A bare object, readings object, readings array, BOM JSON, and form fields are recognized. Device aliases include DeviceID, deviceId, DeviceId and device_id. Timestamp keys are timestamp, DT, Date and ts. The parser accepts ISO, epoch seconds or milliseconds, slash and dash dates, and abbreviated or full month names. Day-first wins on ambiguity. Naive dates are UTC. Missing time uses receipt time. Invalid time also uses receipt time with a warning. A timestamp over five minutes ahead is rejected.
+4. A bare object, readings object, readings array, BOM JSON, and form fields are recognized. Device aliases include DeviceID, deviceId, DeviceId and device_id. Timestamp keys are timestamp, DT, Date and ts. The parser accepts ISO, epoch seconds or milliseconds, slash and dash dates, and abbreviated or full month names. Day-first wins on ambiguity. Gateway timestamps without a zone use the factory timezone. Historical V1 timestamps retain their stored UTC interpretation. Missing time uses receipt time. Invalid time also uses receipt time with a warning. A timestamp over five minutes ahead is rejected.
 5. Check accepted, errors, warnings, duplicates and results in the response, even after HTTP 200. Errors may be per parameter. Replayed samples deduplicate by tag and exact timestamp. Resend the same timestamp for reliable deduplication. Older samples are recorded without rewinding current status. Review the site log for the last 50 posts and validation errors.
-6. A legacy client may temporarily supply api_key in the query, api_key, ApiKey or apiKey in the top-level body, or POST /ingest/{key}. Avoid these in normal operation as URLs or payloads can leak into logs. Prefer a local authenticated relay for header-limited clients. Remove any upstream unauthenticated exposure and rotate the transition key.
+6. Production accepts X-API-Key or a top-level body credential named api_key, ApiKey or apiKey. Keys in paths and queries are rejected in production. Confirm sender capabilities before issuing credentials. Use a private authenticated relay for a sender that cannot supply a key. Never configure a field redirect during shadow verification.
 
 ## Live subscription
 
 Connect to /api/ws?site_id=SITE&ids=ID1,ID2 using wss over the authenticated origin. Browser sessions use the cookie. Omitting ids selects all authorized signals for that site. Each envelope includes type, seq, ts, summary, values and removed. The first type is snapshot. Subsequent delta messages include changed readings and removed IDs. A heartbeat arrives at idle around every four seconds. A reading includes id, device_id, value, ts, source, status and quality. A stale, lost, blocked, offline or bad reading must never be rendered as a valid stopped state. The client reconnects after a sequence break or missed heartbeat, then replaces state from a fresh snapshot. Query history for any intervening samples. Devices continue to be acquired without viewers.
+
+## Operations
+
+GET /defaults supplies application defaults. GET and PUT /system manage platform policy. GET /system/info returns operational status to authorized administrators. GET /me/mfa and POST /me/mfa/{step} manage personal authenticator enrollment. Keep all enrollment responses private.
+
+GET /audit accepts site_id, customer_id, q, result, start, end and offset. Pages contain up to 100 results. Set download=true with audit.export to request up to 10,000 filtered rows as CSV. Narrow the time range for larger histories. Site and customer scope also apply to export.
