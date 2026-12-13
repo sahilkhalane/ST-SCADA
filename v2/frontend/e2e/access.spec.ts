@@ -61,6 +61,10 @@ test("create a custom role, provision a restricted viewer, persist settings and 
     await expect(p.locator(".process .scene [data-object]")).toHaveCount(51);
     await expect(p.getByTitle("Mimic Designer")).toHaveCount(0);
     await expect(p.getByTitle("Users", { exact: true })).toHaveCount(0);
+    const overview = p.locator(".process .canvas");
+    const title = overview.locator('[data-object="tank-title"] text');
+    await expect(overview).toHaveCSS("background-color", "rgb(17, 26, 34)");
+    await expect(title).toHaveCSS("fill", "rgb(217, 226, 236)");
     await profile(p, "Appearance");
     await p.getByRole("button", { name: "Light Mode" }).click();
     await expect(p.getByRole("button", { name: "Light Mode" })).toHaveAttribute(
@@ -68,6 +72,8 @@ test("create a custom role, provision a restricted viewer, persist settings and 
       "true",
     );
     await p.getByLabel("Close", { exact: true }).click();
+    await expect(overview).toHaveCSS("background-color", "rgb(248, 250, 252)");
+    await expect(title).toHaveCSS("fill", "rgb(23, 32, 51)");
     await profile(p, "Personal Settings");
     await p.getByLabel("Default factory").selectOption("boiler-house");
     await p.getByLabel("Default landing page").selectOption("mimics");
@@ -94,6 +100,11 @@ test("create a custom role, provision a restricted viewer, persist settings and 
         "data-density",
         "compact",
       );
+      const label = second.locator('.viewer [data-object="tank-title"] text');
+      await expect(label).toHaveCSS("fill", "rgb(23, 32, 51)");
+      await profile(second, "Appearance");
+      await second.getByRole("button", { name: "Dark Mode" }).click();
+      await expect(label).toHaveCSS("fill", "rgb(217, 226, 236)");
       await page
         .locator(".directory tbody tr")
         .filter({ hasText: email })

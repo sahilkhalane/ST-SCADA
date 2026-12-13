@@ -39,7 +39,7 @@ export function Materials() {
         </linearGradient>
       ))}
       <pattern id="mesh" width={20} height={20} patternUnits="userSpaceOnUse">
-        <circle cx={1} cy={1} r={1.05} fill="#34424f" />
+        <circle cx={1} cy={1} r={1.05} fill="var(--mimic-grid, #34424f)" />
       </pattern>
     </defs>
   );

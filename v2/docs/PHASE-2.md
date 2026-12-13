@@ -57,7 +57,7 @@ Account edits revoke existing sessions. Custom role changes revoke sessions for 
 
 The top-right account menu includes My Profile, Personal Settings, Appearance, Notifications, Security, Active Sessions, Help and Documentation, and Sign out. The administrator manages the sign-in email. Users can update their own photo, name and mobile number. Choose a default factory to select a personal default published mimic. Choose Mimic Viewer as the landing page to open that screen directly.
 
-Preferences are stored in PostgreSQL. The browser remembers the most recent theme for startup. Follow System tracks the device setting. Customer accents are adjusted for contrast. Authored SVG colors and the process canvas retain their intended presentation. Notifications controls the header indicator. The alarm strip remains visible to authorized staff. The personal clock changes display times. Designer templates remain local to the browser.
+Preferences are stored in PostgreSQL. The browser remembers the most recent theme for startup. Follow System tracks the device setting. Customer accents are adjusted for contrast. The overview, runtime, thumbnails and designer use theme-aware canvases and labels. Authored text colors, background images and equipment colors are preserved. Notifications controls the header indicator. The alarm strip remains visible to authorized staff. The personal clock changes display times. Designer templates remain local to the browser.
 
 ## Verification
 

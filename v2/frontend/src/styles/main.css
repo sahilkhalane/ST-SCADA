@@ -627,7 +627,7 @@ button.on {
 }
 .canvas {
   width: 100%;
-  background: #111a22;
+  background: var(--mimic-canvas);
   max-height: 56vh;
   min-height: 220px;
 }
@@ -1330,7 +1330,7 @@ summary {
   min-height: 350px;
 }
 .stage .scene {
-  background: #111a23;
+  background: var(--mimic-canvas);
 }
 .stage small {
   position: absolute;

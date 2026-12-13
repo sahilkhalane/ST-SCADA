@@ -1,4 +1,6 @@
 :root {
+  --mimic-canvas: #111a22;
+  --mimic-label: #d9e2ec;
   --flow: #4cb6ff;
   --thermal: #ffa754;
   --tank: #38d6b3;
@@ -20,6 +22,8 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
+  --mimic-canvas: var(--secondary);
+  --mimic-label: var(--fg);
   --flow: #0369a1;
   --thermal: #9a4807;
   --tank: #047857;
@@ -65,12 +69,16 @@
   background: var(--bg);
 }
 :root[data-theme="light"] .scene {
-  color: #e6edf3;
-  --fg: #e6edf3;
-  --dim: #94a3b8;
-  --panel: #1b232c;
-  --bg: #11161c;
-  --accent: #22d3ee;
+  --mimic-grid: var(--edge);
+}
+.mimic-label {
+  fill: var(--mimic-label);
+}
+.scene > image ~ g .mimic-label {
+  paint-order: stroke;
+  stroke: var(--mimic-canvas);
+  stroke-width: 0.18em;
+  stroke-linejoin: round;
 }
 :root[data-density="compact"] td,
 :root[data-density="compact"] th {

@@ -209,13 +209,19 @@ export const ObjectView = memo(function ObjectView({
             y={height * 0.5}
             dominantBaseline="central"
             textAnchor="middle"
-            className={numeric ? "mono" : ""}
+            className={
+              numeric
+                ? "mono"
+                : k === "text" && !w.color
+                  ? "mimic-label"
+                  : undefined
+            }
             fontWeight={numeric ? 600 : 500}
             fontSize={Math.min(
               height * 0.74,
               width / (Math.max(2, text.length) * 0.64 + 1),
             )}
-            fill={numeric || isState ? color : w.color || "#d9e2ec"}
+            fill={numeric || isState ? color : w.color || undefined}
           >
             {text}
           </text>
@@ -382,7 +388,7 @@ export const ObjectView = memo(function ObjectView({
             y={height + 17}
             fontSize="14"
             textAnchor="middle"
-            fill="white"
+            className="mimic-label"
           >
             {w.label}
           </text>
