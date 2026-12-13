@@ -1,5 +1,6 @@
 import {
   useState,
+  useLayoutEffect,
   useMemo,
   lazy,
   Suspense,
@@ -17,6 +18,8 @@ import {
 } from "react-router-dom";
 import {
   LayoutDashboard,
+  ShieldCheck,
+  SunMoon,
   Network,
   Bell,
   ChartNoAxesCombined,
@@ -66,6 +69,16 @@ const Config = lazy(() => import("../features/devices/Config"));
 const Gateway = lazy(() => import("../features/ingestion/Gateway"));
 const Designer = lazy(() => import("../features/mimics/Designer"));
 const Mimics = lazy(() => import("../features/mimics/Mimics"));
+import Profile, { panels } from "../features/users/Profile";
+import {
+  defaults,
+  appearance,
+  preferences,
+  brandAccent,
+} from "../features/users/preferences";
+const Directory = lazy(() => import("../features/users/Users"));
+const Roles = lazy(() => import("../features/users/Roles"));
+const Organizations = lazy(() => import("../features/sites/Organizations"));
 const sections = [
   [
     ["dashboard", "Overview", LayoutDashboard],
@@ -83,15 +96,16 @@ const sections = [
   [
     ["sites", "Customers & Sites", Factory],
     ["users", "Users", Users],
+    ["roles", "Roles & Permissions", ShieldCheck],
     ["settings", "System Settings", Settings],
     ["audit", "Audit Logs", ScrollText],
   ],
 ] as const;
-function Brand() {
+function Brand({ logo }: { logo?: string }) {
   return (
-    <div className="brand">
+    <div className={"brand" + (logo ? " customBrand" : "")}>
       <div>
-        <img alt="Steam Tech Controls" src="/st-logo.png" />
+        <img alt="Steam Tech Controls" src={logo || "/st-logo.png"} />
       </div>
       <strong>ST-SCADA</strong>
       <small>2.0</small>
@@ -163,11 +177,29 @@ function Login() {
               "POST",
               input,
             );
+            client.removeQueries({
+              predicate: (q) => q.queryKey[0] !== "auth/me",
+            });
+            live.setState(empty, true);
             client.setQueryData(["auth/me"], result.user);
           } catch {}
         })}
       >
         <Brand />
+        <button
+          type="button"
+          className="ghost loginMode"
+          title="Switch appearance"
+          onClick={() =>
+            appearance(
+              document.documentElement.dataset.theme === "light"
+                ? "dark"
+                : "light",
+            )
+          }
+        >
+          <SunMoon />
+        </button>
         <h1>Operator sign in</h1>
         <p>Use your assigned Steam Tech Controls account.</p>
         <label>
@@ -197,8 +229,16 @@ function Login() {
   );
 }
 export function App() {
-  const account = query<User>("auth/me");
-  const sites = query<Site[]>(account.data ? "sites" : "");
+  const account = query<User>("auth/me", 15000);
+  useEffect(() => {
+    if (
+      account.data &&
+      account.isError &&
+      account.error.message === "Sign in required"
+    )
+      location.reload();
+  }, [account.isError, account.data, account.error]);
+  const sites = query<Site[]>(account.data ? "sites" : "", 30000);
   if (account.isLoading || sites.isLoading)
     return <div className="empty">Connecting to ST-SCADA…</div>;
   if (!account.data) return <Login />;
@@ -212,8 +252,35 @@ export function App() {
   return <Shell user={account.data} sites={sites.data} />;
 }
 function Shell({ user, sites }: { user: User; sites: Site[] }) {
-  const [id, setId] = useState(localStorage.scada_selected_site || "");
-  const site = sites.find((x) => x.id === id) ||
+  const prefs = useMemo(
+    () => ({ ...defaults, ...user.preferences }),
+    [user.preferences],
+  );
+  const can = useCallback((k: string) => user.permissions.includes(k), [user]);
+  const root = ["super_admin", "admin"].includes(user.role),
+    engineer = can("designer.view") && can("designer.edit");
+  const visible = (k: string) =>
+    k === "settings"
+      ? root
+      : can(k + ".view") || (k === "sites" && can("customers.view"));
+  const start = visible(prefs.landing)
+    ? prefs.landing
+    : sections.flat().find(([k]) => visible(k))?.[0];
+  const [id, setId] = useState(
+    prefs.factory || sessionStorage.getItem("site-" + user.id) || "",
+  );
+  const [profile, showProfile] = useState("");
+  const canStream = [
+    "dashboard",
+    "mimics",
+    "designer",
+    "trends",
+    "devices",
+    "tags",
+    "alarms",
+  ].some(visible);
+  const siteKey = "site-" + user.id;
+  const site: Site = sites.find((x) => x.id === id) ||
     sites[0] || {
       id: "",
       name: "No site assigned",
@@ -228,30 +295,79 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
     (r: string) => (site.id ? scoped(r, site.id) : ""),
     [site.id],
   );
-  const tags = query<Tag[]>(at("tags")).data || [];
-  const devices = query<Device[]>(at("devices")).data || [];
-  const screens = query<Listing[]>(at("mimics?runtime=true")).data || [];
+  const monitor = query<{ tags: Tag[]; devices: Device[] }>(
+    canStream || visible("reports") || visible("ingestion")
+      ? at("monitor")
+      : "",
+  ).data;
+  const configTags = query<Tag[]>(can("tags.view") ? at("tags") : "").data;
+  const tags = useMemo(
+    () =>
+      (configTags || monitor?.tags || []).map((t) =>
+        prefs.precision == null ? t : { ...t, precision: prefs.precision },
+      ),
+    [configTags, monitor, prefs.precision],
+  );
+  const devices =
+    query<Device[]>(can("devices.view") ? at("devices") : "").data ||
+    monitor?.devices ||
+    [];
+  const screens =
+    query<Listing[]>(can("mimics.view") ? at("mimics?runtime=true") : "")
+      .data || [];
+  useLayoutEffect(() => {
+    const update = () => {
+      appearance(prefs.theme);
+      brandAccent(site.accent);
+      document.documentElement.dataset.density = prefs.density;
+    };
+    update();
+    const media = matchMedia("(prefers-color-scheme: light)");
+    media.addEventListener("change", update);
+    return () => {
+      media.removeEventListener("change", update);
+      brandAccent();
+    };
+  }, [prefs.theme, prefs.density, site.accent]);
+  const landing =
+    start === "mimics" &&
+    prefs.mimic &&
+    prefs.factory === site.id &&
+    screens.some((m) => m.id === prefs.mimic)
+      ? "mimics/view/" + prefs.mimic
+      : start;
   const [tag, detail] = useState("");
   const [ids, subscribe] = useState("");
-  const [collapsed, setCollapsed] = useState<boolean | undefined>(
-    localStorage.scada_sidebar_collapsed == null
-      ? undefined
-      : localStorage.scada_sidebar_collapsed === "true",
-  );
+  const collapsed =
+    prefs.sidebar === "auto" ? undefined : prefs.sidebar === "collapsed";
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    if (!menu) return;
+    const click = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement).closest(".profile,.profilemenu"))
+        setMenu(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenu(false);
+    };
+    document.addEventListener("pointerdown", click);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", click);
+      document.removeEventListener("keydown", key);
+    };
+  }, [menu]);
   const { pathname } = useLocation(),
     nav = useNavigate();
-  const engineer = user.role !== "client",
-    root = engineer && user.role !== "plant_admin";
   const select = useCallback(
     (i: string) => {
-      localStorage.scada_selected_site = i;
+      sessionStorage.setItem(siteKey, i);
       setId(i);
       detail("");
       if (pathname.startsWith("/mimics/")) nav("/mimics");
     },
-    [pathname],
+    [pathname, siteKey],
   );
   const value = useMemo(
     () => ({
@@ -264,15 +380,17 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
       screens,
       engineer,
       root,
+      can,
+      prefs,
       map: Object.fromEntries(tags.map((t) => [t.id, t])),
-      time: format(site.timezone),
+      time: format(site.timezone, prefs),
       detail,
       select,
       subscribe,
     }),
     [tags, devices, screens, site, user, sites, at, select],
   );
-  useFeed(site.id, ids);
+  useFeed(canStream ? site.id : "", ids);
   const count = live((s) => s.stats?.active_alarms);
   const runtime = pathname.startsWith("/mimics/view");
   const editing = pathname.startsWith("/mimics/edit");
@@ -297,8 +415,7 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
   };
   const toggle = () => {
     const next = !(collapsed ?? editing);
-    localStorage.scada_sidebar_collapsed = String(next);
-    setCollapsed(next);
+    void preferences({ ...prefs, sidebar: next ? "collapsed" : "expanded" });
     setDrawer((x) => !x && window.innerWidth <= 800);
   };
   return (
@@ -313,25 +430,33 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
       >
         {drawer && <div className="shade" onClick={() => setDrawer(false)} />}
         <aside>
-          <Brand />
+          <Brand logo={site.customer_logo} />
           <nav>
-            {sections.slice(0, root ? 3 : engineer ? 2 : 1).map((group, i) => (
-              <div key={i}>
-                <h3>{["Monitoring", "Engineering", "Administration"][i]}</h3>
-                {group.map(([path, label, Icon]) => (
-                  <NavLink
-                    key={path}
-                    to={"/" + path}
-                    title={label}
-                    className={page === path ? "active" : ""}
-                  >
-                    <Icon />
-                    <span>{label}</span>
-                    {path === "alarms" && !!count && <b>{count}</b>}
-                  </NavLink>
-                ))}
-              </div>
-            ))}
+            {sections.map(
+              (group, i) =>
+                group.some(([k]) => visible(k)) && (
+                  <div key={i}>
+                    <h3>
+                      {["Monitoring", "Engineering", "Administration"][i]}
+                    </h3>
+                    {group.map(
+                      ([path, label, Icon]) =>
+                        visible(path) && (
+                          <NavLink
+                            key={path}
+                            to={"/" + path}
+                            title={label}
+                            className={page === path ? "active" : ""}
+                          >
+                            <Icon />
+                            <span>{label}</span>
+                            {path === "alarms" && !!count && <b>{count}</b>}
+                          </NavLink>
+                        ),
+                    )}
+                  </div>
+                ),
+            )}
           </nav>
           <button
             className="collapse ghost"
@@ -351,7 +476,11 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
             <Menu />
           </button>
           <div className="factory">
-            <Factory />
+            {site.logo ? (
+              <img className="logo" src={site.logo} alt="" />
+            ) : (
+              <Factory />
+            )}
             <div>
               <small>{site.branding || site.customer}</small>
               <strong>{site.name}</strong>
@@ -375,27 +504,50 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
           <div className="grow" />
           <Connection />
           <Clock />
-          <Link to="/alarms" aria-label="Notifications" className="bell">
-            <Bell />
-            {!!count && <b>{count}</b>}
-          </Link>
-          <button className="profile ghost" onClick={() => setMenu(!menu)}>
-            <b>
-              {user.name
-                .split(" ")
-                .slice(0, 2)
-                .map((x) => x[0])
-                .join("")}
-            </b>
+          {can("alarms.view") && prefs.notifications && (
+            <Link to="/alarms" aria-label="Notifications" className="bell">
+              <Bell />
+              {!!count && <b>{count}</b>}
+            </Link>
+          )}
+          <button
+            aria-label="Account menu"
+            className="profile ghost"
+            onClick={() => setMenu(!menu)}
+          >
+            {user.picture ? (
+              <img className="avatar" alt="" src={user.picture} />
+            ) : (
+              <b>
+                {user.name
+                  .split(" ")
+                  .slice(0, 2)
+                  .map((x) => x[0])
+                  .join("")}
+              </b>
+            )}
             <span>
               {user.name}
-              <small>{user.role.replace("_", " ")}</small>
+              <small>{user.role_label}</small>
             </span>
             <ChevronDown size={14} />
           </button>
           {menu && (
             <div className="profilemenu">
               <p>{user.email}</p>
+              {panels.map(([name, Icon]) => (
+                <button
+                  className="ghost"
+                  key={name}
+                  onClick={() => {
+                    setMenu(false);
+                    showProfile(name);
+                  }}
+                >
+                  <Icon />
+                  {name}
+                </button>
+              ))}
               <button onClick={logout}>
                 <LogOut />
                 Sign out
@@ -403,44 +555,85 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
             </div>
           )}
         </header>
-        <main key={site.id + pathname}>
+        <main
+          key={
+            site.id +
+            pathname +
+            (page === "dashboard" ? prefs.layout + prefs.mimic : "")
+          }
+        >
           <Suspense fallback={<div className="empty">Loading screen…</div>}>
             {!site.id &&
-            !["users", "sites", "audit", "settings"].includes(page) ? (
+            !["users", "roles", "sites", "audit", "settings", "login"].includes(
+              page,
+            ) ? (
               <div className="empty">
                 No factory assigned.{" "}
                 {root && <Link to="/sites">Add a factory</Link>}
               </div>
+            ) : !start ? (
+              <div className="empty">
+                No modules assigned. Contact your administrator.
+              </div>
             ) : (
               <Routes>
-                <Route index element={<Dashboard />} />
-                <Route path="dashboard" element={<Dashboard />} />
-                <Route path="alarms" element={<Alarms />} />
-                <Route path="trends" element={<Trends />} />
-                <Route path="reports" element={<Reports />} />
-                <Route path="mimics" element={<Mimics />} />
-                <Route path="mimics/view/:id" element={<Mimics />} />
-                {engineer && (
-                  <>
-                    <Route path="designer" element={<Mimics design />} />
-                    <Route path="mimics/edit/:id" element={<Designer />} />
-                    <Route path="ingestion" element={<Gateway />} />
-                  </>
+                {visible("dashboard") && (
+                  <Route path="dashboard" element={<Dashboard />} />
                 )}
-                {[
-                  ...(engineer ? ["devices", "tags"] : []),
-                  ...(root ? ["sites", "users", "settings", "audit"] : []),
-                ].map((k) => (
-                  <Route key={k} path={k} element={<Config kind={k} />} />
-                ))}
+                {visible("alarms") && (
+                  <Route path="alarms" element={<Alarms />} />
+                )}
+                {visible("trends") && (
+                  <Route path="trends" element={<Trends />} />
+                )}
+                {visible("reports") && (
+                  <Route path="reports" element={<Reports />} />
+                )}
+                {visible("mimics") && (
+                  <Route path="mimics" element={<Mimics />} />
+                )}
+                {visible("mimics") && (
+                  <Route path="mimics/view/:id" element={<Mimics />} />
+                )}
+                {visible("designer") && (
+                  <Route path="designer" element={<Mimics design />} />
+                )}
+                {engineer && (
+                  <Route path="mimics/edit/:id" element={<Designer />} />
+                )}
+                {visible("ingestion") && (
+                  <Route path="ingestion" element={<Gateway />} />
+                )}
+                {visible("sites") && (
+                  <Route path="sites" element={<Organizations />} />
+                )}
+                {visible("users") && (
+                  <Route path="users" element={<Directory />} />
+                )}
+                {visible("roles") && <Route path="roles" element={<Roles />} />}
+                {["devices", "tags", "settings", "audit"]
+                  .filter(visible)
+                  .map((k) => (
+                    <Route key={k} path={k} element={<Config kind={k} />} />
+                  ))}
                 <Route
                   path="*"
-                  element={<Navigate to="/dashboard" replace />}
+                  element={
+                    start === "mimics" &&
+                    prefs.mimic &&
+                    !screens.length &&
+                    site.id &&
+                    client.getQueryState([at("mimics?runtime=true")])
+                      ?.status === "pending" ? null : (
+                      <Navigate to={"/" + landing} replace />
+                    )
+                  }
                 />
               </Routes>
             )}
           </Suspense>
         </main>
+        {profile && <Profile which={profile} close={() => showProfile("")} />}
         <Footer />
         {tag && value.map[tag] && (
           <Detail tag={value.map[tag]} close={() => detail("")} />
@@ -450,7 +643,7 @@ function Shell({ user, sites }: { user: User; sites: Site[] }) {
   );
 }
 function Connection() {
-  const { site, engineer } = usePlant();
+  const { site, can } = usePlant();
   const online = live((s) => s.online),
     sim = live((s) => s.stats?.simulator_enabled ?? site.simulator_enabled);
   const badge = (
@@ -461,7 +654,8 @@ function Connection() {
   );
   return (
     <>
-      {sim && (engineer ? <Link to="/ingestion">{badge}</Link> : badge)}
+      {sim &&
+        (can("ingestion.view") ? <Link to="/ingestion">{badge}</Link> : badge)}
       <span className={"connection " + (online ? "good" : "critical")}>
         <i />
         {online ? "Connected" : "Disconnected"}
@@ -481,11 +675,15 @@ function Clock() {
   );
 }
 function Footer() {
-  const { time, site, at } = usePlant();
+  const { time, site, at, can } = usePlant();
   const online = live((s) => s.online),
     stats = live((s) => s.stats),
     last = live((s) => s.last);
-  const active = query<Alarm[]>(at("alarms?active_only=true"), 3000).data || [];
+  const active =
+    query<Alarm[]>(
+      can("alarms.view") ? at("alarms?active_only=true") : "",
+      3000,
+    ).data || [];
   const a = active.find((x) => x.severity === "critical") || active[0];
   return (
     <footer>
@@ -501,21 +699,23 @@ function Footer() {
         <Server />
         {stats?.devices_online || 0}/{stats?.device_count || 0} online
       </span>
-      <Link to="/alarms" className="strip">
-        <span className="warning">
-          <AlertTriangle />
-          {stats?.active_alarms || 0} active
-        </span>
-        <span className="critical">
-          <OctagonAlert />
-          {stats?.critical_alarms || 0} critical
-        </span>
-        {a && (
-          <em>
-            {a.tag_name} · {a.severity}
-          </em>
-        )}
-      </Link>
+      {can("alarms.view") && (
+        <Link to="/alarms" className="strip">
+          <span className="warning">
+            <AlertTriangle />
+            {stats?.active_alarms || 0} active
+          </span>
+          <span className="critical">
+            <OctagonAlert />
+            {stats?.critical_alarms || 0} critical
+          </span>
+          {a && (
+            <em>
+              {a.tag_name} · {a.severity}
+            </em>
+          )}
+        </Link>
+      )}
       <div className="grow" />
       <span>
         <Clock3 />

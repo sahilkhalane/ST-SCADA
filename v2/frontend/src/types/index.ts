@@ -1,4 +1,19 @@
 export type Site = {
+  customer_id?: string;
+  customer_logo?: string;
+  dashboard_title?: string;
+  accent?: string;
+  code?: string;
+  logo?: string;
+  gateway_name?: string;
+  gateway_linked?: boolean;
+  users_count?: number;
+  devices_count?: number;
+  connected?: boolean;
+  default_mimic?: string | null;
+  report_header?: string;
+  report_footer?: string;
+  description?: string;
   id: string;
   name: string;
   customer: string;
@@ -12,7 +27,25 @@ export type User = {
   id: string;
   name: string;
   email: string;
-  role: "super_admin" | "admin" | "plant_admin" | "client";
+  role: string;
+  role_label: string;
+  mobile?: string;
+  picture?: string;
+  department?: string;
+  employee_id?: string;
+  designation?: string;
+  customer?: string;
+  customer_id?: string | null;
+  status: string;
+  suspended_until?: string | null;
+  last_login?: string;
+  created_at?: string;
+  active_sessions: number;
+  all_sites: boolean;
+  screen_ids: string[] | null;
+  overrides: Record<string, boolean>;
+  permissions: string[];
+  preferences?: Preferences;
   can_ack: boolean;
   site_ids: string[];
 };
@@ -142,3 +175,45 @@ export type Series = {
   }[];
   stats: { max: number; min: number; avg: number; count: number };
 };
+
+export type Preferences = {
+  dashboards?: Record<
+    string,
+    { layout?: string; screen?: string; pins?: string[] }
+  >;
+  theme: string;
+  factory: string;
+  landing: string;
+  mimic: string;
+  timezone: string;
+  date: string;
+  clock: string;
+  precision: number | null;
+  sidebar: string;
+  layout: string;
+  trend: number;
+  density: string;
+  notifications: boolean;
+};
+export type Customer = {
+  id: string;
+  name: string;
+  code: string;
+  active: boolean;
+  logo: string;
+  address: string;
+  contact: string;
+  dashboard_title: string;
+  accent: string;
+  report_header: string;
+  report_footer: string;
+  site_ids: string[];
+  users: number;
+};
+export type Role = {
+  label: string;
+  name: string;
+  permissions: string[];
+  builtin: boolean;
+};
+export type Catalogue = { roles: Role[]; modules: string[]; actions: string[] };

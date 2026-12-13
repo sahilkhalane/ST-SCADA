@@ -1,6 +1,23 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <script>
+      const theme = localStorage.getItem("scada-theme") || "dark";
+      document.documentElement.dataset.theme =
+        theme === "system"
+          ? matchMedia("(prefers-color-scheme: light)").matches
+            ? "light"
+            : "dark"
+          : theme;
+    </script>
+    <style>
+      html {
+        background: #11161c;
+      }
+      html[data-theme="light"] {
+        background: #f1f5f9;
+      }
+    </style>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/st-logo.png" />

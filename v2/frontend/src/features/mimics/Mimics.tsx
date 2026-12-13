@@ -87,7 +87,7 @@ function Runtime({ id }: { id: string }) {
 }
 export default function Mimics({ design = false }: { design?: boolean }) {
   const { id } = useParams(),
-    { site, at, engineer } = usePlant(),
+    { site, at, engineer, can, user } = usePlant(),
     nav = useNavigate();
   const { data } = query<Listing[]>(
     at("mimics" + (!design ? "?runtime=true" : "")),
@@ -121,10 +121,12 @@ export default function Mimics({ design = false }: { design?: boolean }) {
                 All drafts
               </Link>
             )}
-            <button className="primary" onClick={() => toggle(true)}>
-              <Plus />
-              Create mimic
-            </button>
+            {can("designer.create") && user.screen_ids == null && (
+              <button className="primary" onClick={() => toggle(true)}>
+                <Plus />
+                Create mimic
+              </button>
+            )}
           </>
         )}
       </Title>
@@ -138,7 +140,7 @@ export default function Mimics({ design = false }: { design?: boolean }) {
               {d.published ? "Published" : "Draft"}
             </p>
             <div className="tools">
-              {d.published && (
+              {can("mimics.view") && d.published && (
                 <Link className="btn" to={"/mimics/view/" + d.id}>
                   <MonitorPlay />
                   View
@@ -150,22 +152,28 @@ export default function Mimics({ design = false }: { design?: boolean }) {
                     <PenTool />
                     Edit
                   </Link>
-                  <button title="Duplicate screen" onClick={() => create(d)}>
-                    <Copy />
-                  </button>
-                  <button
-                    className="danger"
-                    title="Delete screen"
-                    onClick={async () => {
-                      if (confirm("Delete " + d.name + " and all versions?")) {
-                        await api("mimics/" + d.id, "DELETE");
-                        invalidate("mimics");
-                        toast.success("Screen deleted");
-                      }
-                    }}
-                  >
-                    <Trash2 />
-                  </button>
+                  {can("designer.create") && user.screen_ids == null && (
+                    <button title="Duplicate screen" onClick={() => create(d)}>
+                      <Copy />
+                    </button>
+                  )}
+                  {can("designer.delete") && (
+                    <button
+                      className="danger"
+                      title="Delete screen"
+                      onClick={async () => {
+                        if (
+                          confirm("Delete " + d.name + " and all versions?")
+                        ) {
+                          await api("mimics/" + d.id, "DELETE");
+                          invalidate("mimics");
+                          toast.success("Screen deleted");
+                        }
+                      }}
+                    >
+                      <Trash2 />
+                    </button>
+                  )}
                 </>
               )}
             </div>

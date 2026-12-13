@@ -5,13 +5,14 @@ import { Toaster } from "sonner";
 import "@fontsource-variable/inter";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./styles/main.css";
+import "./styles/access.css";
 import { client } from "./services/api";
 import { App } from "./layouts/App";
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>
     <BrowserRouter>
       <App />
-      <Toaster theme="dark" position="top-right" closeButton />
+      <Toaster theme="system" position="top-right" closeButton />
     </BrowserRouter>
   </QueryClientProvider>,
 );

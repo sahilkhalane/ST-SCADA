@@ -1,11 +1,13 @@
 import { createContext, useContext, useEffect } from "react";
-import type { User, Tag, Site, Device, Listing } from "../types";
+import type { Preferences, User, Tag, Site, Device, Listing } from "../types";
 import { apply, empty, live } from "../stores/live";
 import { client, api, scoped } from "../services/api";
 import { DateTime } from "luxon";
 type Plant = {
   user: User;
   root: boolean;
+  can: (permission: string) => boolean;
+  prefs: Preferences;
   engineer: boolean;
   site: Site;
   sites: Site[];
@@ -24,12 +26,15 @@ export function usePlant() {
   return useContext(Context)!;
 }
 export const format =
-  (zone: string) =>
+  (zone: string, prefs?: Preferences) =>
   (ts?: string, full = false) =>
     ts
       ? DateTime.fromMillis(Date.parse(ts))
-          .setZone(zone)
-          .toFormat(full ? "dd MMM yyyy, HH:mm:ss" : "HH:mm:ss")
+          .setZone(prefs?.timezone || zone)
+          .toFormat(
+            (full ? (prefs?.date || "dd MMM yyyy") + ", " : "") +
+              (prefs?.clock === "12" ? "hh:mm:ss a" : "HH:mm:ss"),
+          )
       : "—";
 export function useFeed(site: string, ids: string) {
   useEffect(() => {
@@ -71,7 +76,7 @@ export function useFeed(site: string, ids: string) {
         live.setState({ online: false });
         void fetch("/api/auth/me")
           .then((r) => {
-            if (r.status === 401) client.setQueryData(["auth/me"], null);
+            if (r.status === 401) location.reload();
           })
           .catch(() => {});
         timer = window.setTimeout(start, Math.min(8000, 500 * 2 ** attempt++));
@@ -100,22 +105,30 @@ export function useSubscription(ids: string) {
   }, [ids, subscribe]);
 }
 export function useSparks(ids: string) {
-  const { at, site } = usePlant();
+  const { at, site, can } = usePlant();
+  const online = live((s) => s.online);
+  const allowed = ["dashboard", "trends", "designer", "mimics"].some((m) =>
+    can(m + ".view"),
+  );
   useEffect(() => {
-    if (!ids || !site.id) return;
+    if (!ids || !site.id || !online || !allowed) return;
     let stop = false;
     api<{ id: string; points: (number | null)[] }[]>(
       at("sparks?ids=" + encodeURIComponent(ids)),
-    ).then((r) => {
-      if (stop) return;
-      const history = { ...live.getState().history };
-      for (const item of r)
-        if ((history[item.id]?.length || 0) < item.points.length)
-          history[item.id] = item.points.reverse();
-      live.setState({ history });
-    });
+    )
+      .then((r) => {
+        if (stop) return;
+        const history = { ...live.getState().history };
+        for (const item of r)
+          if ((history[item.id]?.length || 0) < item.points.length)
+            history[item.id] = item.points.reverse();
+        live.setState({ history });
+      })
+      .catch(() => {
+        // Keep the last sparkline while offline. A fresh socket snapshot restarts this effect.
+      });
     return () => {
       stop = true;
     };
-  }, [ids, site.id]);
+  }, [ids, site.id, online, allowed]);
 }

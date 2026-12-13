@@ -24,7 +24,11 @@ echarts.use([
   ToolboxComponent,
   CanvasRenderer,
 ]);
-const palette = [
+const css = (name: string) =>
+  getComputedStyle(document.documentElement)
+    .getPropertyValue("--" + name)
+    .trim();
+const darkPalette = [
   "#22d3ee",
   "#f9b151",
   "#3cda83",
@@ -36,11 +40,36 @@ const palette = [
 ];
 const windows = [5, 15, 60, 240, 720, 1440];
 export default function Trends() {
-  const { site, tags, map, time } = usePlant();
+  const { site, tags, map, time, prefs, can } = usePlant();
+  const [light, theme] = useState(
+    document.documentElement.dataset.theme === "light",
+  );
+  useEffect(() => {
+    const observer = new MutationObserver(() =>
+      theme(document.documentElement.dataset.theme === "light"),
+    );
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  const palette = light
+    ? [
+        "#0369a1",
+        "#b45309",
+        "#047857",
+        "#7c3aed",
+        "#be123c",
+        "#1d4ed8",
+        "#c2410c",
+        "#657008",
+      ]
+    : darkPalette;
   const [picked, set] = useState<string[]>();
-  const [minutes, choose] = useState(15);
+  const [minutes, choose] = useState(prefs.trend);
   const [search, find] = useState("");
-  const zone = site.timezone;
+  const zone = prefs.timezone || site.timezone;
   const [a, start] = useState(
     DateTime.now()
       .setZone(zone)
@@ -116,7 +145,7 @@ export default function Trends() {
       {
         animation: false,
         color: palette,
-        backgroundColor: "#171f28",
+        backgroundColor: css("secondary"),
         grid: {
           left: 50 + Math.floor((units.length - 1) / 2) * 56,
           right:
@@ -130,13 +159,13 @@ export default function Trends() {
           trigger: "axis",
           renderMode: "richText",
           axisPointer: { type: "cross" },
-          backgroundColor: "#1a252f",
-          textStyle: { color: "#e6edf3" },
+          backgroundColor: css("panel"),
+          textStyle: { color: css("fg") },
         },
         xAxis: {
           type: "time",
           axisLabel: {
-            color: "#aabaca",
+            color: css("dim"),
             formatter: (n: number) => time(new Date(n).toISOString()),
           },
         },
@@ -146,9 +175,9 @@ export default function Trends() {
           position: i % 2 ? "right" : "left",
           offset: Math.floor(i / 2) * 56,
           scale: true,
-          nameTextStyle: { color: "#bbc9d5" },
-          axisLabel: { color: "#a6b7c6" },
-          splitLine: { show: i === 0, lineStyle: { color: "#2a3743" } },
+          nameTextStyle: { color: css("fg") },
+          axisLabel: { color: css("dim") },
+          splitLine: { show: i === 0, lineStyle: { color: css("edge") } },
         })),
         dataZoom: [
           {
@@ -160,14 +189,22 @@ export default function Trends() {
             type: "slider",
             height: 22,
             bottom: 14,
-            textStyle: { color: "#a6b7c6" },
+            textStyle: { color: css("dim") },
           },
         ],
         series: lines,
       },
       { notMerge: true },
     );
-  }, [stamp, selected.join(), param]);
+  }, [
+    stamp,
+    selected.join(),
+    param,
+    prefs.theme,
+    light,
+    prefs.clock,
+    prefs.timezone,
+  ]);
   async function csv() {
     const data = await Promise.all(
       selected.map((i) => api<Series>("tags/" + i + "/history?" + param)),
@@ -189,21 +226,25 @@ export default function Trends() {
   return (
     <>
       <Title title="Historical trends">
-        <button disabled={!selected.length} onClick={csv}>
-          <Download />
-          CSV
-        </button>
-        <button
-          onClick={() => {
-            const a = document.createElement("a");
-            a.download = "chart.png";
-            a.href = chart.current!.getDataURL({ pixelRatio: 2 });
-            a.click();
-          }}
-        >
-          <Download />
-          PNG
-        </button>
+        {can("trends.export") && (
+          <>
+            <button disabled={!selected.length} onClick={csv}>
+              <Download />
+              CSV
+            </button>
+            <button
+              onClick={() => {
+                const a = document.createElement("a");
+                a.download = "chart.png";
+                a.href = chart.current!.getDataURL({ pixelRatio: 2 });
+                a.click();
+              }}
+            >
+              <Download />
+              PNG
+            </button>
+          </>
+        )}
       </Title>
       <div className="tools mb-4">
         <div className="seg">
@@ -290,7 +331,7 @@ export default function Trends() {
                     {[data?.stats.min, data?.stats.max, data?.stats.avg].map(
                       (v, j) => (
                         <td className="mono" key={j}>
-                          {v?.toFixed(2) ?? "—"}
+                          {v?.toFixed(prefs.precision ?? 2) ?? "—"}
                         </td>
                       ),
                     )}

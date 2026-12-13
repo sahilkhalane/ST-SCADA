@@ -1,3 +1,4 @@
+import { preferences } from "../users/preferences";
 import { useState, useRef, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -33,13 +34,21 @@ import { normalize } from "../mimics/library";
 import type { Tag, Diagram, Series } from "../../types";
 import Alarms from "../alarms/Alarms";
 const icons = [Gauge, Wind, Thermometer, Waves, Droplets];
-const palette = ["#22d3ee", "#4cb6ff", "#ffa754", "#38d6b3", "#b096ff"];
+const palette = [
+  "var(--accent)",
+  "var(--flow)",
+  "var(--thermal)",
+  "var(--tank)",
+  "var(--violet)",
+];
 export function Detail({ tag, close }: { tag: Tag; close: () => void }) {
-  const { time } = usePlant(),
+  const { time, can, prefs } = usePlant(),
     x = live((s) => s.data[tag.id]),
     online = live((s) => s.online);
   const data = query<Series>(
-    "tags/" + tag.id + "/history?minutes=15&points=200",
+    can("trends.view")
+      ? "tags/" + tag.id + "/history?minutes=15&points=200"
+      : "",
     4000,
   ).data;
   useSparks(tag.id);
@@ -52,11 +61,12 @@ export function Detail({ tag, close }: { tag: Tag; close: () => void }) {
         <Status state={stateOf(x, online)} />
       </div>
       <div style={{ height: 112 }}>
-        <Spark id={tag.id} color="#22d3ee" />
+        <Spark id={tag.id} color="var(--accent)" />
       </div>
       <p>
-        15 min &nbsp; Min {data?.stats.min?.toFixed(2)} &nbsp; Max{" "}
-        {data?.stats.max?.toFixed(2)} &nbsp; Avg {data?.stats.avg?.toFixed(2)}
+        15 min &nbsp; Min {data?.stats.min?.toFixed(prefs.precision ?? 2)}{" "}
+        &nbsp; Max {data?.stats.max?.toFixed(prefs.precision ?? 2)} &nbsp; Avg{" "}
+        {data?.stats.avg?.toFixed(prefs.precision ?? 2)}
       </p>
       <dl>
         {Object.entries({
@@ -77,10 +87,12 @@ export function Detail({ tag, close }: { tag: Tag; close: () => void }) {
           </div>
         ))}
       </dl>
-      <Link className="btn" to={"/trends?tag=" + tag.id} onClick={close}>
-        <ChartNoAxesCombined />
-        Open trends
-      </Link>
+      {can("trends.view") && (
+        <Link className="btn" to={"/trends?tag=" + tag.id} onClick={close}>
+          <ChartNoAxesCombined />
+          Open trends
+        </Link>
+      )}
     </Modal>
   );
 }
@@ -100,12 +112,12 @@ function Metric({
   const Icon = icons[index % 5];
   const color =
     state === "critical"
-      ? "#ff626a"
+      ? "var(--alarm-text)"
       : state === "warning"
-        ? "#ffb343"
+        ? "var(--caution)"
         : state === "normal"
           ? palette[index % 5]
-          : "#8799ab";
+          : "var(--dim)";
   return (
     <button className="metric" onClick={() => detail(tag.id)}>
       <div>
@@ -189,7 +201,7 @@ function TagTable({ tags }: { tags: Tag[] }) {
                 <span>{online ? x?.quality : "disconnected"}</span>
                 <span>{time(x?.ts)}</span>
                 <div>
-                  <Spark id={t.id} color="#22d3ee" />
+                  <Spark id={t.id} color="var(--accent)" />
                 </div>
               </div>
             );
@@ -339,17 +351,25 @@ function Summary() {
   );
 }
 export default function Dashboard() {
-  const { tags, map, site, screens, user } = usePlant(),
+  const { tags, map, site, screens, user, can, prefs } = usePlant(),
     key = "layout-" + user.id + site.id;
-  const [pref, save] = useState<{
-    layout?: string;
-    pins?: string[];
-    screen?: string;
-  }>(() => JSON.parse(localStorage.getItem(key) || "{}"));
-  const update = (p: typeof pref) => {
-    const v = { ...pref, ...p };
+  type Layout = { layout?: string; screen?: string; pins?: string[] };
+  const [pref, save] = useState<Layout>(
+    () =>
+      prefs.dashboards?.[site.id] ??
+      (user.preferences?.layout
+        ? {}
+        : JSON.parse(localStorage.getItem(key) || "{}")),
+  );
+  const persist = (v: Layout) =>
+    preferences({
+      ...prefs,
+      dashboards: { ...prefs.dashboards, [site.id]: v },
+    });
+  const update = (patch: Layout) => {
+    const v = { ...pref, ...patch };
     save(v);
-    localStorage.setItem(key, JSON.stringify(v));
+    if (patch.layout) void persist(v);
   };
   const [customize, toggle] = useState(false);
   const pins = (
@@ -358,30 +378,47 @@ export default function Dashboard() {
       ? ["pressure", "steam-flow", "steam-temp", "feed-level", "return-temp"]
       : tags.slice(0, 5).map((x) => x.id))
   ).filter((id) => map[id]);
-  const screen = screens.find((x) => x.id === pref.screen) || screens[0];
-  const layout = pref.layout || (screen ? "Process" : "Table");
+  const screen =
+    screens.find(
+      (x) =>
+        x.id ===
+        (pref.screen ||
+          (prefs.factory === site.id && prefs.mimic) ||
+          site.default_mimic),
+    ) || screens[0];
+  const layout =
+    pref.layout ||
+    (prefs.layout === "process"
+      ? can("mimics.view")
+        ? "Process"
+        : "Table"
+      : prefs.layout === "cards"
+        ? "Cards"
+        : "Table");
   useSparks(pins.join(","));
   return (
     <div className="overview">
-      <Title title="Plant overview">
+      <Title title={site.dashboard_title || "Plant overview"}>
         <div className="seg">
           {[
             ["Process", Network],
             ["Cards", LayoutGrid],
             ["Table", Table2],
-          ].map(([x, I]) => {
-            const Icon = I as typeof Network;
-            return (
-              <button
-                key={String(x)}
-                className={layout === x ? "on" : ""}
-                onClick={() => update({ layout: String(x) })}
-              >
-                <Icon />
-                {String(x)}
-              </button>
-            );
-          })}
+          ]
+            .filter(([x]) => x !== "Process" || can("mimics.view"))
+            .map(([x, I]) => {
+              const Icon = I as typeof Network;
+              return (
+                <button
+                  key={String(x)}
+                  className={layout === x ? "on" : ""}
+                  onClick={() => update({ layout: String(x) })}
+                >
+                  <Icon />
+                  {String(x)}
+                </button>
+              );
+            })}
         </div>
         <button
           title="Configure overview"
@@ -406,7 +443,7 @@ export default function Dashboard() {
           ) : (
             <div className="empty">No published screens</div>
           )}
-          <Alarms compact />
+          {can("alarms.view") && <Alarms compact />}
           <Summary />
         </>
       ) : (
@@ -448,7 +485,13 @@ export default function Dashboard() {
               {t.name}
             </label>
           ))}
-          <button className="primary" onClick={() => toggle(false)}>
+          <button
+            className="primary"
+            onClick={async () => {
+              await persist(pref);
+              toggle(false);
+            }}
+          >
             Done
           </button>
         </Modal>

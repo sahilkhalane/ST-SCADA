@@ -1,7 +1,9 @@
-export const userFields = {
-  name: "",
-  email: "",
-  password: "",
-  role: ["client", "plant_admin", "super_admin", "admin"],
-  can_ack: true,
-};
+export const states = ["active", "inactive", "suspended", "archived"];
+export const identityFields = [
+  "name",
+  "email",
+  "mobile",
+  "employee_id",
+  "department",
+  "designation",
+] as const;

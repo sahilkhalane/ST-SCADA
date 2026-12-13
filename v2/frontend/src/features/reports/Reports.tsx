@@ -10,8 +10,8 @@ type Result = {
   stats?: { count: number; min: number; max: number; avg: number };
 };
 export default function Reports() {
-  const { site, at, tags, time } = usePlant(),
-    zone = site.timezone;
+  const { site, at, tags, time, prefs, can } = usePlant(),
+    zone = prefs.timezone || site.timezone;
   const local = (m = 0) =>
     DateTime.now()
       .setZone(zone)
@@ -69,11 +69,13 @@ export default function Reports() {
                 month: "Monthly",
                 alarms: "Alarm history",
                 availability: "Equipment availability",
-              }).map(([k, n]) => (
-                <option key={k} value={k}>
-                  {n}
-                </option>
-              ))}
+              })
+                .filter(([k]) => k !== "alarms" || can("alarms.view"))
+                .map(([k, n]) => (
+                  <option key={k} value={k}>
+                    {n}
+                  </option>
+                ))}
             </select>
           </label>
           {kind === "single" && (
@@ -134,26 +136,28 @@ export default function Reports() {
       </form>
       {data && (
         <section className="panel">
+          {site.report_header && <h2 className="p-4">{site.report_header}</h2>}
           <div className="tools p-4">
             <strong>{data.count.toLocaleString()} rows</strong>
             {data.count > 100 && " · Preview of first 100"}
             {data.stats && (
               <span>
                 Min {data.stats.min ?? "—"} · Max {data.stats.max ?? "—"} · Avg{" "}
-                {data.stats.avg?.toFixed(3) ?? "—"}
+                {data.stats.avg?.toFixed(prefs.precision ?? 3) ?? "—"}
               </span>
             )}
             <div className="grow" />
-            {["csv", "xlsx", "pdf"].map((f) => (
-              <a
-                key={f}
-                className="btn"
-                href={"/api/" + url + "&fmt=" + f}
-                download
-              >
-                {f.toUpperCase()}
-              </a>
-            ))}
+            {can("reports.export") &&
+              ["csv", "xlsx", "pdf"].map((f) => (
+                <a
+                  key={f}
+                  className="btn"
+                  href={"/api/" + url + "&fmt=" + f}
+                  download
+                >
+                  {f.toUpperCase()}
+                </a>
+              ))}
           </div>
           <div className="scroll">
             <table>
@@ -171,7 +175,9 @@ export default function Reports() {
                       <td className="mono" key={j}>
                         {typeof x === "string" && /^\d{4}-\d\d-\d\dT/.test(x)
                           ? time(x, true)
-                          : String(x ?? "—")}
+                          : typeof x === "number" && prefs.precision !== null
+                            ? x.toFixed(prefs.precision)
+                            : String(x ?? "—")}
                       </td>
                     ))}
                   </tr>
@@ -179,6 +185,7 @@ export default function Reports() {
               </tbody>
             </table>
           </div>
+          {site.report_footer && <p className="p-4">{site.report_footer}</p>}
         </section>
       )}
     </>

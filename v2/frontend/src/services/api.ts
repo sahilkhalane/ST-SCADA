@@ -20,7 +20,7 @@ export async function api<T = unknown>(
   });
   if (!r.ok) {
     if (r.status === 401 && path !== "auth/login" && path !== "auth/me")
-      client.setQueryData(["auth/me"], null);
+      location.reload();
     const err = new Error(
       (await r.json().catch(() => null))?.detail || r.statusText,
     );

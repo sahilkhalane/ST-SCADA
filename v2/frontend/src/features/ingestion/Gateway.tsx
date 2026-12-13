@@ -15,7 +15,7 @@ type Log = {
   raw_body: string;
 };
 export default function Gateway() {
-  const { site, at, root, time, devices, tags } = usePlant();
+  const { site, at, can, time, devices, tags } = usePlant();
   const settings = query<{
     simulator_enabled: boolean;
     scenario: string;
@@ -64,6 +64,7 @@ export default function Gateway() {
               <label className="check">
                 <input
                   type="checkbox"
+                  disabled={!can("ingestion.configure")}
                   checked={settings.simulator_enabled}
                   onChange={(e) => change(e.target.checked, settings.scenario)}
                 />
@@ -72,7 +73,9 @@ export default function Gateway() {
               <label>
                 Scenario
                 <select
-                  disabled={!settings.simulator_enabled}
+                  disabled={
+                    !can("ingestion.configure") || !settings.simulator_enabled
+                  }
                   value={settings.scenario}
                   onChange={(e) => change(true, e.target.value)}
                 >
@@ -115,7 +118,7 @@ export default function Gateway() {
           <div className="tools">
             X-API-Key ·{" "}
             {settings?.ingest_api_key_set ? "Configured" : "Missing"}{" "}
-            {root && (
+            {can("ingestion.manage") && (
               <button
                 onClick={async () => {
                   if (

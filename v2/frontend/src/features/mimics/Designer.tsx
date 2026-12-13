@@ -72,7 +72,7 @@ type Gesture = {
   index?: number;
 };
 function Editor({ source }: { source: Diagram }) {
-  const { tags, time, site, user } = usePlant();
+  const { tags, time, site, user, can } = usePlant();
   const [doc, set] = useState(() => normalize(source)),
     [sel, select] = useState<string[]>([]),
     [mode, tool] = useState<Mode>("Select"),
@@ -132,7 +132,7 @@ function Editor({ source }: { source: Diagram }) {
     }
   }
   const save = useCallback(async (publish = false, manual = false) => {
-    if (pending.current) return;
+    if (pending.current || (publish && !can("designer.publish"))) return;
     pending.current = true;
     const target = current.current;
     mark("Saving…");
@@ -620,11 +620,13 @@ function Editor({ source }: { source: Diagram }) {
         </small>
         <div className="grow" />
         {action("Version history", History, () => open("History"))}
-        {action("Import JSON", Upload, () =>
-          document.getElementById("json")?.click(),
-        )}
+        {can("designer.import") &&
+          action("Import JSON", Upload, () =>
+            document.getElementById("json")?.click(),
+          )}
         <input
           id="json"
+          disabled={!can("designer.import")}
           type="file"
           accept=".json"
           style={{ display: "none" }}
@@ -632,22 +634,25 @@ function Editor({ source }: { source: Diagram }) {
             if (e.target.files?.[0]) importDoc(e.target.files[0]);
           }}
         />
-        {action("Export JSON", Download, () =>
-          download(
-            doc.name + ".json",
-            new Blob([JSON.stringify(doc, null, 2)], {
-              type: "application/json",
-            }),
-          ),
-        )}
+        {can("designer.export") &&
+          action("Export JSON", Download, () =>
+            download(
+              doc.name + ".json",
+              new Blob([JSON.stringify(doc, null, 2)], {
+                type: "application/json",
+              }),
+            ),
+          )}
         <button onClick={() => open("Preview")}>
           <Eye />
           Preview
         </button>
-        <Link className="btn" to={"/mimics/view/" + doc.id}>
-          <MonitorPlay />
-          Runtime
-        </Link>
+        {can("mimics.view") && (
+          <Link className="btn" to={"/mimics/view/" + doc.id}>
+            <MonitorPlay />
+            Runtime
+          </Link>
+        )}
         <button
           onClick={() => save(false, true)}
           disabled={saved === "Saving…"}
@@ -657,7 +662,7 @@ function Editor({ source }: { source: Diagram }) {
         </button>
         <button
           className="primary"
-          disabled={saved === "Saving…"}
+          disabled={!can("designer.publish") || saved === "Saving…"}
           onClick={() => save(true)}
         >
           <Send />
@@ -1024,6 +1029,7 @@ function Editor({ source }: { source: Diagram }) {
               <label>
                 Upload background
                 <input
+                  disabled={!can("designer.import")}
                   type="file"
                   accept="image/*"
                   onChange={(e) => {
