@@ -27,3 +27,21 @@ All signed-in roles monitor their assigned sites. Clients see published diagrams
 ## Bottlenecks and failure modes
 
 The old loop performs writes and alarm lookups per tag and sequential per-tag broadcasts, starts once per API process, and prunes readings older than a day. Connector tasks can overlap at the fastest device interval. Dashboard repeats full requests every five seconds, viewer reloads configuration and tags every eight, and every update scans the tag array. The socket is global and times out without a client heartbeat. History and matrix cap rows at 5,000 and 20,000. Original log purge can span all sites. Image UUIDs confer public access. Hard-coded seed passwords, wildcard CORS, token storage and no enforced gateway authentication require replacement. No production records were included in Git.
+
+## Acceptance checklist
+
+| Result | Workflow |
+|---|---|
+| [x] | Login, logout, role checks, site assignments, site selection and reconnect |
+| [x] | Dashboard measurement inspection, simulator animation and scoped snapshots |
+| [x] | Device and tag creation, mapping, conversion, duplicate rejection and bulk CSV import |
+| [x] | Authenticated legacy-shaped ingestion, status, timestamps and scoped activity |
+| [x] | Editable screens, tag binding, pipes, undo, redo, publication, runtime and draft restoration |
+| [x] | Synthetic legacy images, original four widget kinds, bindings, sizes, placement and opacity |
+| [x] | Alarm escalation, no duplicate active event, independent acknowledgement and return to normal |
+| [x] | Single and matrix histories over 20,000 readings, aggregates, trend extrema and export checks |
+| [x] | Scoped statistics, purge checks, administrative authorization and audit restrictions |
+| [ ] | Full operator acceptance of all CRUD permutations, legacy customer diagrams and representative production records |
+| [ ] | Sustained target performance on intended deployment hardware and native target host validation |
+
+The v2 UI uses the original company mark and retains the source page routes. Client access to drafts, public image reads, public ingestion, admin password rewriting, broad purge operations, hard-coded demo credentials and automatic deletion of history were intentionally excluded. Full replacement bodies, factory-scoped settings, and snapshot/delta WebSocket envelopes change parts of the non-gateway API. See API.md for integration details.
